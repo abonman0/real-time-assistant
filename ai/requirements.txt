@@ -1,0 +1,19 @@
+# Python dependencies for AI backend
+
+# Web framework
+fastapi>=0.100.0
+uvicorn>=0.20.0
+
+# Database
+PyMySQL>=1.1.0
+
+# OpenAI API
+openai>=1.0.0
+
+# HTTP client
+httpx>=0.24.0
+requests>=2.31.0
+
+# Other utilities
+python-dotenv>=1.0.0
+
