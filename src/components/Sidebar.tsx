@@ -13,7 +13,7 @@ export function Sidebar({ activePage, onNavigate, language, isOpen, onClose }: S
   const t = {
     en: {
       home: 'Home',
-      practiceModes: 'Practice Modes',
+      practiceModes: 'Practice Chats',
       speakingTest: 'Speaking Test',
       reports: 'Reports',
       vocabulary: 'Vocabulary',
@@ -22,7 +22,7 @@ export function Sidebar({ activePage, onNavigate, language, isOpen, onClose }: S
     },
     tr: {
       home: 'Ana Sayfa',
-      practiceModes: 'Pratik Modları',
+      practiceModes: 'Pratik Sohbetler',
       speakingTest: 'Konuşma Testi',
       reports: 'Raporlar',
       vocabulary: 'Kelime Deposu',
@@ -49,16 +49,20 @@ export function Sidebar({ activePage, onNavigate, language, isOpen, onClose }: S
 
   return (
     <>
-      {/* Backdrop for mobile */}
+      {/* Backdrop - only render when sidebar is open */}
       {isOpen && (
         <div 
-          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+          className="fixed inset-0 bg-black/50 z-40"
+          style={{ zIndex: 900 }}
           onClick={onClose}
         />
       )}
       
-      {/* Sidebar */}
-      <aside className={`w-64 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col h-screen fixed left-0 top-0 z-50 transform ${isOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'} transition-transform duration-300 ease-in-out`}>
+      {/* Sidebar - Always hidden by default, shown when isOpen is true */}
+      <aside
+        className={`w-64 bg-white dark:bg-gray-800 border-r border-gray-200 dark:border-gray-700 flex flex-col h-screen fixed left-0 top-0 z-50 transform ${isOpen ? 'translate-x-0' : '-translate-x-full'} transition-transform duration-300 ease-in-out shadow-2xl`}
+        style={{ zIndex: 1000 }}
+      >
         {/* Logo and Close Button */}
         <div className="p-6 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
           <div>
@@ -70,10 +74,10 @@ export function Sidebar({ activePage, onNavigate, language, isOpen, onClose }: S
             </p>
           </div>
           
-          {/* Close button - only visible on mobile */}
+          {/* Close button */}
           <button
             onClick={onClose}
-            className="lg:hidden p-2 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-all"
+            className="p-2 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-all"
           >
             <X className="w-5 h-5" />
           </button>

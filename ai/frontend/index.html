@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Realtime Speaking Partner (Minimal)</title>
+  <style>
+    body { font-family: system-ui, Arial; max-width: 920px; margin: 24px auto; padding: 0 12px; }
+    .top { display:flex; gap:12px; align-items:center; flex-wrap: wrap; }
+    button { padding: 10px 14px; border: 1px solid #ddd; background: #fff; cursor: pointer; border-radius: 12px; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    input { padding: 10px; border: 1px solid #ddd; border-radius: 12px; width: 220px; }
+    .muted { color:#666; font-size: 13px; }
+    .chat { margin-top: 16px; border: 1px solid #eee; border-radius: 16px; padding: 14px; }
+    .msg { padding: 10px 12px; border-radius: 14px; margin: 10px 0; line-height: 1.35; white-space: pre-wrap; word-break: break-word; }
+    .user { background: #f2f7ff; border: 1px solid #d7e7ff; }
+    .ai   { background: #f6f6f6; border: 1px solid #e6e6e6; }
+    .live { outline: 2px dashed #7aa7ff; }
+    .row { display:flex; gap:10px; flex-wrap: wrap; margin-top: 10px; align-items:center; }
+    .pill { font-size: 12px; padding: 4px 10px; border: 1px solid #eee; border-radius: 999px; color:#555; }
+
+    .box {
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid #e9e9e9;
+      background: #fff;
+      font-size: 13px;
+      color: #333;
+    }
+    .k { color:#666; }
+    .score { font-weight: 800; }
+    audio { width: 100%; margin-top: 12px; }
+
+    /* ✅ Pronunciation UI */
+    .grid2 { display:grid; grid-template-columns: 150px 1fr; gap:8px 10px; align-items:center; margin-top: 8px; }
+    progress { width: 100%; height: 14px; }
+    .small { font-size: 12px; color:#666; }
+    details { margin-top: 8px; }
+    summary { cursor: pointer; }
+    code { background:#f7f7f7; padding: 2px 6px; border-radius: 8px; }
+  </style>
+</head>
+<body>
+  <h2>Realtime Speaking Partner (Minimal)</h2>
+  <div class="muted">
+    Konuş: yazı canlı akar. Susunca otomatik durur → AI cevap sesli gelir → ardından kısa sesli feedback gelir.
+    Sohbeti bitirince “detaylı rapor” çıkar.
+  </div>
+
+  <div class="top" style="margin-top:12px;">
+    <button id="btnMic">🎙️ Başlat</button>
+    <button id="btnEnd">✅ Sohbeti Bitir</button>
+    <span class="pill" id="pill">Idle</span>
+
+    <div class="row">
+      <label class="muted">user_id</label>
+      <input id="userId" value="demo" />
+      <label class="muted">skip_align</label>
+      <input id="skipAlign" value="1" />
+    </div>
+  </div>
+
+  <div class="chat" id="chat"></div>
+  <audio id="player" controls></audio>
+
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+
+    const btnMic = document.getElementById("btnMic");
+    const btnEnd = document.getElementById("btnEnd");
+    const chat = document.getElementById("chat");
+    const player = document.getElementById("player");
+    const pill = document.getElementById("pill");
+    const userIdInput = document.getElementById("userId");
+    const skipAlignInput = document.getElementById("skipAlign");
+
+    function setPill(text) { pill.textContent = text; }
+
+    function addMsg(role, text, isLive=false) {
+      const div = document.createElement("div");
+      div.className = "msg " + (role === "user" ? "user" : "ai") + (isLive ? " live" : "");
+      div.textContent = text || "";
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return div;
+    }
+
+    function addBox(htmlText) {
+      const div = document.createElement("div");
+      div.className = "box";
+      div.innerHTML = htmlText;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return div;
+    }
+
+    function updateMsg(div, text) {
+      if (!div) return;
+      div.textContent = text || "";
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function updateHTML(div, htmlText) {
+      if (!div) return;
+      div.innerHTML = htmlText;
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function esc(s) {
+      return String(s ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    function asNum(x) {
+      const n = Number(x);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function progressRow(label, val) {
+      const n = asNum(val);
+      const shown = (n === null) ? "N/A" : n.toFixed(1);
+      const prog = (n === null) ? `<span class="small">N/A</span>` : `<progress max="100" value="${n}"></progress>`;
+      return `
+        <div class="k">${esc(label)}</div>
+        <div>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <div style="min-width:52px;"><span class="score">${shown}</span>/100</div>
+            <div style="flex:1;">${prog}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ✅ Spoken punctuation -> real punctuation
+    function applySpokenPunctuation(text) {
+      if (!text) return "";
+      let t = " " + text + " ";
+
+      const rules = [
+        { re: /\s+(comma)\s+/gi, rep: ", " },
+        { re: /\s+(period|full stop|dot)\s+/gi, rep: ". " },
+        { re: /\s+(question mark)\s+/gi, rep: "? " },
+        { re: /\s+(exclamation mark)\s+/gi, rep: "! " },
+        { re: /\s+(colon)\s+/gi, rep: ": " },
+        { re: /\s+(semicolon)\s+/gi, rep: "; " },
+        { re: /\s+(new line|newline)\s+/gi, rep: "\n" },
+      ];
+
+      for (const r of rules) t = t.replace(r.re, r.rep);
+
+      t = t
+        .replace(/\s+([,.;:!?])/g, "$1")
+        .replace(/([,.;:!?])(?=\S)/g, "$1 ")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n[ \t]+/g, "\n")
+        .replace(/[ \t]{2,}/g, " ")
+        .trim();
+
+      return t;
+    }
+
+    // ========= WebAudio unlock + queue =========
+    let audioCtx = null;
+    let audioQueue = [];
+    let isPlayingQueue = false;
+    let currentSource = null;
+
+    function ensureAudioContextUnlocked() {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state !== "running") {
+        return audioCtx.resume().catch(()=>{});
+      }
+      return Promise.resolve();
+    }
+
+    function b64ToArrayBuffer(b64) {
+      const binary = atob(b64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) bytes[i] = binary.charCodeAt(i);
+      return bytes.buffer;
+    }
+
+    async function playWavBase64(b64) {
+      if (!b64) return;
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+      const buf = b64ToArrayBuffer(b64);
+      const audioBuffer = await audioCtx.decodeAudioData(buf.slice(0));
+      const src = audioCtx.createBufferSource();
+      src.buffer = audioBuffer;
+      src.connect(audioCtx.destination);
+      currentSource = src;
+
+      return new Promise((resolve) => {
+        src.onended = () => resolve();
+        src.start(0);
+      });
+    }
+
+    async function stopAnyAudio() {
+      try {
+        player.pause();
+        player.currentTime = 0;
+        player.src = "";
+        player.load();
+      } catch (_) {}
+
+      try {
+        if (currentSource) {
+          currentSource.onended = null;
+          currentSource.stop(0);
+        }
+      } catch (_) {}
+      currentSource = null;
+
+      audioQueue = [];
+      isPlayingQueue = false;
+    }
+
+    async function playSegmentsSequential(segments) {
+      if (!segments || !segments.length) return;
+      await ensureAudioContextUnlocked();
+      await stopAnyAudio();
+
+      audioQueue = segments.map(s => s.audio_base64).filter(Boolean);
+      isPlayingQueue = true;
+
+      while (audioQueue.length && isPlayingQueue) {
+        const b64 = audioQueue.shift();
+        try { await playWavBase64(b64); } catch (_) {}
+      }
+      isPlayingQueue = false;
+    }
+    // =========================================
+
+    let isRunning = false;
+    let isStopping = false;
+    let hasSent = false;
+
+    let stream = null;
+    let mediaRecorder = null;
+    let chunks = [];
+    let liveUserDiv = null;
+
+    let recognition = null;
+    let finalTranscript = "";
+    let interimTranscript = "";
+
+    let silenceTimer = null;
+    const SILENCE_MS = 2500;
+
+    function pickMimeType() {
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/ogg"
+      ];
+      for (const t of candidates) {
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t;
+      }
+      return "";
+    }
+
+    function initSpeechRecognition() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) return null;
+
+      const r = new SR();
+      r.lang = "en-US";
+      r.interimResults = true;
+      r.continuous = true;
+
+      r.onresult = (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          const txt = res[0].transcript;
+          if (res.isFinal) finalTranscript += txt + " ";
+          else interim += txt;
+        }
+        interimTranscript = interim;
+
+        const liveTextRaw = (finalTranscript + interimTranscript).trim();
+        const liveText = applySpokenPunctuation(liveTextRaw);
+
+        if (!liveUserDiv) liveUserDiv = addMsg("user", liveText, true);
+        else updateMsg(liveUserDiv, liveText);
+
+        if (silenceTimer) clearTimeout(silenceTimer);
+        silenceTimer = setTimeout(() => {
+          if (isRunning) stopAll("Silence detected, stopping...");
+        }, SILENCE_MS);
+      };
+
+      r.onerror = () => {};
+      return r;
+    }
+
+    async function pollSessionReport(reportId, boxDiv) {
+      const maxTries = 80;
+      const intervalMs = 300;
+
+      for (let i = 0; i < maxTries; i++) {
+        try {
+          const res = await fetch(`${API_BASE}/api/realtime/session_report?report_id=${encodeURIComponent(reportId)}`);
+          const data = await res.json().catch(() => ({}));
+
+          if (data && data.ok && data.status === "done") {
+            const rep = data.report || {};
+            const strengths = Array.isArray(rep.strengths) ? rep.strengths : [];
+            const issues = Array.isArray(rep.top_issues) ? rep.top_issues : [];
+            const corrected = Array.isArray(rep.corrected_sentences) ? rep.corrected_sentences : [];
+            const plan = Array.isArray(rep.practice_plan) ? rep.practice_plan : [];
+
+            updateHTML(boxDiv, `
+              <div><span class="k">Avg Pronunciation:</span> <span class="score">${data.avg_pronunciation ?? "N/A"}</span>/100</div>
+              <div><span class="k">Avg Grammar:</span> <span class="score">${data.avg_grammar ?? "N/A"}</span>/100</div>
+              <div style="margin-top:8px;"><span class="k">Estimated Level:</span> <b>${esc(rep.estimated_level || "N/A")}</b></div>
+
+              <div style="margin-top:10px;"><b>Overall Summary</b><br>${esc(rep.overall_summary || "").replace(/\n/g,"<br>")}</div>
+
+              <div style="margin-top:10px;"><b>Strengths</b><ul>${strengths.slice(0,8).map(x=>`<li>${esc(String(x))}</li>`).join("")}</ul></div>
+              <div style="margin-top:10px;"><b>Top Issues</b><ul>${issues.slice(0,8).map(x=>`<li>${esc(String(x))}</li>`).join("")}</ul></div>
+
+              <div style="margin-top:10px;"><b>Key Corrections</b><ol>${corrected.slice(0,12).map(x=>`<li>${esc(String(x))}</li>`).join("")}</ol></div>
+
+              <div style="margin-top:10px;"><b>Practice Plan</b><ol>${plan.slice(0,10).map(x=>`<li>${esc(String(x))}</li>`).join("")}</ol></div>
+
+              <div style="margin-top:10px;"><span class="k">Turns analyzed:</span> ${data.turn_count ?? "?"} &nbsp; <span class="k">Report took:</span> ${data.took_sec ?? "?"}s</div>
+            `);
+            setPill("Report done ✓");
+            return;
+          }
+
+          if (data && data.ok && data.status === "error") {
+            updateHTML(boxDiv, `<span class="k">Rapor hatası:</span> ${esc(String(data.error || "unknown"))}`);
+            setPill("Report error");
+            return;
+          }
+
+        } catch (_) {}
+
+        await new Promise(r => setTimeout(r, intervalMs));
+      }
+
+      updateHTML(boxDiv, `<span class="k">Rapor:</span> zaman aşımı (bir daha dene)`);
+      setPill("Report timeout");
+    }
+
+    let isEnding = false;
+
+    async function endSessionNow() {
+      if (isEnding) return;
+      isEnding = true;
+
+      try {
+        if (isRunning) await stopAll("Stopping before report...");
+
+        await ensureAudioContextUnlocked();
+        await stopAnyAudio();
+
+        setPill("Preparing detailed report...");
+
+        const fd = new FormData();
+        fd.append("user_id", userIdInput.value || "demo");
+
+        const res = await fetch(API_BASE + "/api/realtime/session_end", { method: "POST", body: fd });
+        const data = await res.json().catch(() => ({}));
+
+        if (!res.ok || !data.ok) {
+          addBox(`<span class="k">End session failed:</span> ${esc(data.detail || res.statusText)}`);
+          setPill("Error");
+          return;
+        }
+
+        const reportId = data.report_id;
+        const boxDiv = addBox(`<span class="k">Detaylı analiz hazırlanıyor...</span>`);
+        pollSessionReport(reportId, boxDiv);
+
+        setPill("Report running...");
+
+      } catch (e) {
+        addBox(`<span class="k">Client error:</span> ${esc(String(e))}`);
+        setPill("Error");
+      } finally {
+        isEnding = false;
+      }
+    }
+
+    async function startAll() {
+      if (isRunning) return;
+
+      await ensureAudioContextUnlocked();
+
+      isRunning = true;
+      isStopping = false;
+      hasSent = false;
+
+      btnMic.textContent = "⏹️ Durdur";
+      setPill("Listening...");
+
+      chunks = [];
+      finalTranscript = "";
+      interimTranscript = "";
+
+      if (silenceTimer) clearTimeout(silenceTimer);
+
+      liveUserDiv = addMsg("user", "", true);
+
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      const mimeType = pickMimeType();
+      mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+
+      mediaRecorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      mediaRecorder.start(250);
+
+      recognition = initSpeechRecognition();
+      if (recognition) {
+        try { recognition.start(); } catch (_) {}
+      } else {
+        updateMsg(liveUserDiv, "(Live captions unsupported. Recording...)");
+      }
+    }
+
+    async function stopAll(reason="Stopping...") {
+      if (isStopping) return;
+      isStopping = true;
+      hasSent = false;
+
+      setPill(reason);
+      isRunning = false;
+      btnMic.disabled = true;
+
+      if (silenceTimer) clearTimeout(silenceTimer);
+
+      if (recognition) {
+        try { recognition.onend = null; recognition.stop(); } catch (_) {}
+        recognition = null;
+      }
+
+      const mr = mediaRecorder;
+      mediaRecorder = null;
+
+      if (mr && mr.state !== "inactive") {
+        mr.onstop = async () => {
+          if (hasSent) return;
+          hasSent = true;
+
+          try {
+            await ensureAudioContextUnlocked();
+
+            const clientTranscriptRaw = (finalTranscript + interimTranscript).trim();
+            const clientTranscriptToSend = applySpokenPunctuation(clientTranscriptRaw);
+
+            if (liveUserDiv) {
+              liveUserDiv.classList.remove("live");
+              if (clientTranscriptToSend) updateMsg(liveUserDiv, clientTranscriptToSend);
+            }
+
+            setPill("Sending to AI...");
+
+            const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+            const filename = blob.type.includes("ogg") ? "mic.ogg" : "mic.webm";
+
+            const fd = new FormData();
+            fd.append("file", blob, filename);
+            fd.append("user_id", userIdInput.value || "demo");
+            fd.append("skip_align", skipAlignInput.value || "1");
+
+            // ✅ latency cut + ✅ punctuation normalized
+            fd.append("client_transcript", clientTranscriptToSend);
+
+            fd.append("score_mode", "1");
+            fd.append("feedback_mode", "1");
+
+            const res = await fetch(API_BASE + "/api/realtime/voice", { method: "POST", body: fd });
+            const data = await res.json().catch(() => ({}));
+
+            if (!res.ok) {
+              addMsg("ai", "Backend error: " + (data.detail || res.statusText));
+              setPill("Error");
+              return;
+            }
+
+            const reply = (data.ai_reply || "").trim();
+            addMsg("ai", reply || "(empty ai_reply)");
+
+            const corrected = (data.corrected_user || "").trim();
+            const qfb = (data.quick_feedback || "").trim();
+            const qgs = (typeof data.quick_grammar_score === "number") ? data.quick_grammar_score : null;
+
+            if (corrected) {
+              addBox(`
+                <div><span class="k">Quick grammar:</span> <span class="score">${qgs !== null ? qgs : "N/A"}</span>/100</div>
+                <div style="margin-top:6px;"><span class="k">Correction:</span> ${esc(corrected)}</div>
+                ${qfb ? `<div style="margin-top:6px;"><span class="k">Coach:</span> ${esc(qfb)}</div>` : ""}
+              `);
+            }
+
+            /* ✅ Pronunciation analysis (backend: data.pron_scores) */
+            const ps = data.pron_scores || null;
+            if (ps && ps.enabled) {
+              const lvl = ps.level_label ? ` · <b>${esc(ps.level_label)}</b>` : "";
+              const hyp = ps.details && ps.details.hypothesis ? String(ps.details.hypothesis) : "";
+              const wer = ps.details && ps.details.wer != null ? ps.details.wer : null;
+              const wpm = ps.details && ps.details.wpm != null ? ps.details.wpm : null;
+
+              addBox(`
+                <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:10px;">
+                  <div><b>Pronunciation</b>${lvl}</div>
+                  <div class="small"><span class="k">Mode:</span> <code>OpenAI transcription</code></div>
+                </div>
+
+                <div class="grid2">
+                  ${progressRow("Overall", ps.pronunciation)}
+                  ${progressRow("Accuracy", ps.accuracy)}
+                  ${progressRow("Fluency", ps.fluency)}
+                  ${progressRow("Completeness", ps.completeness)}
+                </div>
+
+                <div class="small" style="margin-top:8px;">
+                  ${wer !== null ? `<span class="k">WER:</span> <b>${esc(String(wer))}</b> &nbsp;` : ""}
+                  ${wpm !== null ? `<span class="k">WPM:</span> <b>${esc(String(wpm))}</b>` : ""}
+                </div>
+
+                ${hyp ? `
+                  <details>
+                    <summary class="small">What the model heard (hypothesis)</summary>
+                    <div style="margin-top:6px; white-space:pre-wrap;">${esc(hyp)}</div>
+                  </details>
+                ` : ""}
+              `);
+            } else if (ps && ps.reason) {
+              addBox(`<b>Pronunciation</b><div class="small"><span class="k">Disabled:</span> ${esc(ps.reason)}</div>`);
+            }
+
+            const replySegObj = data.tts_reply_segments || {};
+            const replySegs = Array.isArray(replySegObj.segments) ? replySegObj.segments : [];
+            if (replySegs.length > 0) await playSegmentsSequential(replySegs);
+
+            const fbSegObj = data.tts_feedback_segments || {};
+            const fbSegs = Array.isArray(fbSegObj.segments) ? fbSegObj.segments : [];
+            if (fbSegs.length > 0) await playSegmentsSequential(fbSegs);
+
+            setPill("Done ✓");
+
+          } catch (err) {
+            addMsg("ai", "Client error: " + err);
+            setPill("Client error");
+          } finally {
+            try { if (stream) stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+            stream = null;
+
+            btnMic.disabled = false;
+            btnMic.textContent = "🎙️ Başlat";
+            isStopping = false;
+          }
+        };
+
+        mr.stop();
+      } else {
+        try { if (stream) stream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        stream = null;
+
+        btnMic.disabled = false;
+        btnMic.textContent = "🎙️ Başlat";
+        setPill("Stopped");
+        isStopping = false;
+      }
+    }
+
+    btnMic.onclick = async () => {
+      try {
+        if (!isRunning) await startAll();
+        else await stopAll("Stopped by user");
+      } catch (e) {
+        setPill("Mic error: " + e);
+        isRunning = false;
+        btnMic.textContent = "🎙️ Başlat";
+        btnMic.disabled = false;
+        isStopping = false;
+      }
+    };
+
+    btnEnd.onclick = async () => {
+      endSessionNow();
+    };
+
+    chat.style.maxHeight = "60vh";
+    chat.style.overflow = "auto";
+  </script>
+</body>
+</html>

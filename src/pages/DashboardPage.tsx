@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Dashboard } from '../components/Dashboard';
 import { ConversationScreen } from '../components/ConversationScreen';
 
@@ -10,25 +10,47 @@ export function DashboardPage({ language }: DashboardPageProps) {
   const [activeSession, setActiveSession] = useState<{
     active: boolean;
     mode: 'daily' | 'interview' | 'academic';
+    level: string;
   } | null>(null);
 
-  const handleStartSession = (mode: 'daily' | 'interview' | 'academic') => {
-    setActiveSession({ active: true, mode });
+  useEffect(() => {
+    if (!activeSession?.active) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [activeSession?.active]);
+
+  const handleStartSession = (mode: 'daily' | 'interview' | 'academic', level: string) => {
+    console.log("Starting session with mode:", mode, "level:", level);
+    setActiveSession({ active: true, mode, level });
   };
 
   const handleBackToDashboard = () => {
     setActiveSession(null);
   };
 
-  if (activeSession?.active) {
-    return (
-      <ConversationScreen
-        language={language}
-        mode={activeSession.mode}
-        onBack={handleBackToDashboard}
-      />
-    );
-  }
+  return (
+    <>
+      {!activeSession?.active && (
+        <Dashboard language={language} onStartSession={handleStartSession} />
+      )}
 
-  return <Dashboard language={language} onStartSession={handleStartSession} />;
+      {activeSession?.active && (
+        <div className="fixed left-0 right-0 bottom-0 z-30" style={{ top: 64 }}>
+          <div className="w-full h-full bg-white dark:bg-gray-900 overflow-hidden">
+            <ConversationScreen
+              language={language}
+              mode={activeSession.mode}
+              level={activeSession.level}
+              onBack={handleBackToDashboard}
+              embedded
+              showSessionsSidebar={false}
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
