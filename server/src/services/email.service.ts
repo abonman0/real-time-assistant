@@ -8,7 +8,7 @@ const transporter = nodemailer.createTransport({
     secure: false, // true for 465, false for other ports
     auth: {
         user: process.env.SMTP_USER || 'practiceesreal@gmail.com',
-        pass: process.env.SMTP_PASS || 'gihv jaor dxrt ucnr'
+        pass: process.env.SMTP_PASS || 'ibje zkyy sfkb ssye'
     }
 });
 
@@ -21,7 +21,7 @@ export function generateVerificationCode(): string {
 export async function send2FAEmail(to: string, code: string, userName: string): Promise<boolean> {
     try {
         console.log("📧 Email service - SMTP config:", {
-            host: process.env.SMTP_HOST || 'smtp.gmail.com',
+            host: process.env.SMTP_HOST || 'practiceesreal@gmail.com',
             port: process.env.SMTP_PORT || '587',
             user: process.env.SMTP_USER ? '***configured***' : 'NOT CONFIGURED',
             pass: process.env.SMTP_PASS ? '***configured***' : 'NOT CONFIGURED'

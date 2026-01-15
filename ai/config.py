@@ -33,7 +33,7 @@ def _env_int(name: str, default: int) -> int:
 MYSQL_HOST = _env("MYSQL_HOST", "localhost")
 MYSQL_PORT = _env_int("MYSQL_PORT", 3306)
 MYSQL_USER = _env("MYSQL_USER", "root")
-MYSQL_PASSWORD = _env("MYSQL_PASSWORD", "")
+MYSQL_PASSWORD = _env("MYSQL_PASSWORD", "Taha2003ToyranAbC")
 MYSQL_DATABASE = _env("MYSQL_DATABASE", "speaking_partner")
 
 

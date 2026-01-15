@@ -70,6 +70,14 @@ export interface ApiResponse<T = any> {
   error?: string;
 }
 
+export interface ConversationListItem {
+  id: string;
+  title: string;
+  date: string;
+  preview?: string;
+  mode?: "daily" | "interview" | "academic";
+}
+
 
 // --- YENİ EKLENECEK TİPLER (Mevcut interface'lerin altına ekle) ---
 
@@ -640,7 +648,6 @@ export const userAPI = {
 export const conversationAPI = {
   /**
    * Send a message in a conversation
-   * Now uses AI service (Python FastAPI backend)
    */
   sendMessage: async (
     sessionId: string,
@@ -648,53 +655,17 @@ export const conversationAPI = {
     mode?: string
   ): Promise<ApiResponse<{ reply: string; analysis?: any }>> => {
     try {
-      const userId = getUserId() || sessionId || "demo";
-      
-      console.log("📤 Sending message to AI service:", {
-        url: `${AI_API_BASE_URL}/chat/message`,
-        userId,
-        sessionId,
-        message: message.substring(0, 50) + "...",
-      });
-      
-      const response = await fetch(`${AI_API_BASE_URL}/chat/message`, {
+      const data = await apiFetch("/conversation/message", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
         body: JSON.stringify({
-          user_id: userId,
-          message: message,
-          session_id: sessionId,
+          sessionId,
+          message,
+          mode,
         }),
       });
 
-      console.log("📥 AI service response status:", response.status, response.statusText);
-
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        console.error("❌ AI service error:", errorData);
-        throw new Error(errorData.detail || errorData.error || `HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
-      console.log("✅ AI service response:", data);
-      
-      // Convert AI service response to expected format
-      return {
-        success: data.ok !== false,
-        data: {
-          reply: data.reply,
-          analysis: data.quick_feedback ? {
-            feedback: data.quick_feedback,
-            scores: {
-              grammar: data.quick_grammar_score,
-            },
-          } : undefined,
-        },
-      };
+      return data;
     } catch (error: any) {
-      console.error("❌ Error sending message to AI service:", error);
       return {
         success: false,
         error: error.message || "Failed to send message",
@@ -704,42 +675,36 @@ export const conversationAPI = {
 
   /**
    * Start a new conversation session
-   * Now uses AI service (Python FastAPI backend)
    */
   startSession: async (
     mode: string,
     level?: string
   ): Promise<ApiResponse<{ sessionId: string }>> => {
     try {
-      const userId = getUserId() || "demo";
-      
-      const response = await fetch(`${AI_API_BASE_URL}/chat/start`, {
+      const data = await apiFetch("/conversation/start", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
         body: JSON.stringify({
-          user_id: userId,
+          mode,
+          level,
         }),
       });
 
-      if (!response.ok) {
-        const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.detail || `HTTP error! status: ${response.status}`);
-      }
-
-      const data = await response.json();
-      
-      return {
-        success: data.ok !== false,
-        data: {
-          sessionId: data.session_id,
-        },
-      };
+      return data;
     } catch (error: any) {
       return {
         success: false,
         error: error.message || "Failed to start session",
+      };
+    }
+  },
+
+  getUserConversations: async (): Promise<ApiResponse<ConversationListItem[]>> => {
+    try {
+      return await apiFetch("/user/conversations");
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to fetch conversations",
       };
     }
   },

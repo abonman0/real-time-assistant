@@ -946,6 +946,7 @@ app.post("/api/conversation/start", async (req, res) => {
 app.post("/api/conversation/message", async (req, res) => {
     try {
         const { sessionId, message } = req.body;
+        const userId = req.headers["x-user-id"];
         
         const messageRepo = AppDataSource.getRepository(Message);
 
@@ -957,54 +958,56 @@ app.post("/api/conversation/message", async (req, res) => {
         });
         await messageRepo.save(userMsg);
 
-        // 2. BURASI ÖNEMLİ: Şimdilik "Sahte" bir AI cevabı üretiyoruz.
-        // İleride buraya OpenAI kodunu bağlayacağız.
-        const mockReply = `Söylediğini duydum: "${message}". Ben henüz gerçek bir yapay zeka değilim, veritabanı testiyim!`;
+        let replyText = "";
+        let analysis: any = undefined;
 
-        // 3. AI cevabını kaydet
-        // ... (önceki kodlar aynı) ...
+        try {
+            const AI_API_BASE_URL = process.env.AI_API_URL || "http://127.0.0.1:8000/api";
 
-        // 4. AI cevabını kaydet (PUANLARLA BİRLİKTE)
-        const aiResponseText = "Harika! Bu bir veritabanı test cevabıdır. Veri mimarisi sorunsuz çalışıyor.";
+            const aiRes = await fetch(`${AI_API_BASE_URL}/chat/message`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    user_id: userId || "demo",
+                    session_id: sessionId,
+                    message: message
+                })
+            });
+
+            const aiData: any = await aiRes.json().catch(() => ({}));
+
+            if (!aiRes.ok) {
+                throw new Error(aiData.detail || aiData.error || `AI HTTP error ${aiRes.status}`);
+            }
+
+            replyText = aiData.reply || "";
+            analysis = aiData.quick_feedback ? {
+                feedback: aiData.quick_feedback,
+                scores: {
+                    grammar: aiData.quick_grammar_score
+                }
+            } : undefined;
+        } catch (aiError) {
+            console.error("AI service error:", aiError);
+            replyText = `Söylediğini duydum: "${message}".`;
+        }
+
         const aiMsg = messageRepo.create({
             conversationId: sessionId,
             role: "ai",
-            content: aiResponseText, // Burası arkadaşının bağlayacağı AI cevabı
-            // Şimdilik veritabanı yapısını test etmek için rastgele puan atalım
-            // Arkadaşın burayı gerçek AI analiziyle değiştirecek.
-            grammarScore: 85, 
-            fluencyScore: 90,
-            pronunciationScore: 88,
-            feedback: "Gayet iyi, ancak 'doing' yerine 'making' kullanmalısın." 
+            content: replyText,
+            grammarScore: analysis?.scores?.grammar,
+            feedback: analysis?.feedback
         });
-        await messageRepo.save(aiMsg);
-
-
-        console.log("✅ Veritabanı Test Cevabı Kaydedildi.");
-
-        return res.json({
-            success: true,
-            data: {
-                reply: aiResponseText,
-                // Frontend'in beklediği analiz formatı (şimdilik sabit)
-                analysis: {
-                    feedback: "Cümle yapısı gayet başarılı.",
-                    scores: {
-                        grammar: 85,
-                        fluency: 90,
-                        pronunciation: 88
-                    }
-                }
-            }
-        });
-
-        // ... (kalan kod aynı) ...
         await messageRepo.save(aiMsg);
 
         return res.json({
             success: true,
             data: {
-                reply: mockReply
+                reply: replyText,
+                analysis
             }
         });
 
@@ -1025,9 +1028,22 @@ app.get("/api/conversation/history/:sessionId", async (req, res) => {
             order: { createdAt: "ASC" } // Eskiden yeniye sırala
         });
 
+        const formattedMessages = messages.map(msg => ({
+            id: msg.id,
+            type: msg.role,
+            text: msg.content,
+            timestamp: msg.createdAt,
+            scores: {
+                grammar: msg.grammarScore,
+                fluency: msg.fluencyScore,
+                pronunciation: msg.pronunciationScore
+            },
+            feedback: msg.feedback
+        }));
+
         return res.json({
             success: true,
-            data: { messages }
+            data: { messages: formattedMessages }
         });
     } catch (error) {
         return res.status(500).json({ success: false, message: "Geçmiş alınamadı" });
@@ -1058,6 +1074,7 @@ app.get("/api/user/conversations", async (req, res) => {
         // Frontend'in beklediği formata çevirelim (Title uyduralım veya modunu yazalım)
         const formattedConversations = conversations.map(conv => ({
             id: conv.id,
+            mode: conv.mode,
             title: conv.mode === "daily" ? "Günlük Sohbet" : 
                    conv.mode === "interview" ? "Mülakat Hazırlığı" : "Serbest Çalışma",
             date: conv.startedAt,

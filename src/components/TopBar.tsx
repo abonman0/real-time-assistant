@@ -135,7 +135,7 @@ export function TopBar({ language, isDarkMode, onToggleLanguage, onToggleDarkMod
   const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
-    <header className="h-16 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between px-4 lg:px-6 fixed top-0 right-0 left-0 z-30">
+    <header className="h-16 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between px-4 lg:px-6 fixed top-0 right-0 left-0 z-50">
       {/* Hamburger Menu - Always visible */}
       <div className="flex items-center gap-3">
         <button

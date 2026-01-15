@@ -20,6 +20,7 @@ import { Footer } from "./components/Footer";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { DashboardPage } from "./pages/DashboardPage";
+import { PracticeChatsPage } from "./pages/PracticeChatsPage";
 import { SpeakingTest } from "./components/SpeakingTest";
 import { Reports } from "./components/Reports";
 import { Vocabulary } from "./components/Vocabulary";
@@ -157,20 +158,9 @@ export default function App() {
           onLogout={handleLogout}
         />
 
-        <main className="mt-16 p-4 lg:p-6">
+        <main className="px-4 pb-4 lg:px-6 lg:pb-6" style={{ paddingTop: 64 }}>
           {activePage === "home" && <DashboardPage language={language} />}
-          {activePage === "practice" && (
-            <div className="text-center py-20">
-              <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-4">
-                {language === "en" ? "Practice Modes" : "Pratik Modları"}
-              </h2>
-              <p className="text-gray-600 dark:text-gray-400">
-                {language === "en"
-                  ? "Select a practice mode from the dashboard"
-                  : "Dashboard'dan pratik modu seçin"}
-              </p>
-            </div>
-          )}
+          {activePage === "practice" && <PracticeChatsPage language={language} />}
           {activePage === "test" && <SpeakingTest language={language} />}
           {activePage === "reports" && <Reports language={language} />}
           {activePage === "vocabulary" && <Vocabulary language={language} />}

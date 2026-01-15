@@ -17,7 +17,7 @@ import {
   Menu,
   X,
 } from "lucide-react";
-import { conversationAPI } from "../services/api";
+import { conversationAPI, getUserId } from "../services/api";
 
 interface ConversationScreenProps {
   language: "en" | "tr";
@@ -25,6 +25,8 @@ interface ConversationScreenProps {
   level?: string;
   onBack: () => void;
   sessionId?: string | null;
+  embedded?: boolean;
+  showSessionsSidebar?: boolean;
 }
 
 interface Message {
@@ -47,7 +49,36 @@ export function ConversationScreen({
   level = "B1",
   onBack,
   sessionId,
+  embedded = false,
+  showSessionsSidebar = true,
 }: ConversationScreenProps) {
+  const loadSettings = () => {
+    try {
+      const raw = window.localStorage.getItem("conversationSettings");
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const getNoiseReductionConstraints = (enabled: boolean) => {
+    if (!enabled) {
+      return {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      };
+    }
+
+    return {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+  };
+
   const [sessions, setSessions] = useState<Session[]>([
     {
       id: "1",
@@ -79,10 +110,28 @@ export function ConversationScreen({
   const [showScores, setShowScores] = useState(false);
 
   // Settings
-  const [voiceSpeed, setVoiceSpeed] = useState(1.0);
-  const [accent, setAccent] = useState("US");
-  const [micSensitivity, setMicSensitivity] = useState(70);
-  const [noiseReduction, setNoiseReduction] = useState(true);
+  const initialSettings = loadSettings();
+  const [voiceSpeed, setVoiceSpeed] = useState<number>(
+    typeof initialSettings?.voiceSpeed === "number" ? initialSettings.voiceSpeed : 1.0
+  );
+  const [accent, setAccent] = useState<string>(
+    typeof initialSettings?.accent === "string" ? initialSettings.accent : "US"
+  );
+  const [micSensitivity, setMicSensitivity] = useState<number>(
+    typeof initialSettings?.micSensitivity === "number"
+      ? initialSettings.micSensitivity
+      : 70
+  );
+  const [noiseReduction, setNoiseReduction] = useState<boolean>(
+    typeof initialSettings?.noiseReduction === "boolean"
+      ? initialSettings.noiseReduction
+      : true
+  );
+
+  const [draftVoiceSpeed, setDraftVoiceSpeed] = useState<number>(voiceSpeed);
+  const [draftAccent, setDraftAccent] = useState<string>(accent);
+  const [draftMicSensitivity, setDraftMicSensitivity] = useState<number>(micSensitivity);
+  const [draftNoiseReduction, setDraftNoiseReduction] = useState<boolean>(noiseReduction);
   const [conversationMode, setConversationMode] = useState<"free" | "guided">(
     "free"
   );
@@ -91,12 +140,25 @@ export function ConversationScreen({
   const [pronunciationScore, setPronunciationScore] = useState(92);
   const [fluencyScore, setFluencyScore] = useState(88);
   const [grammarScore, setGrammarScore] = useState(90);
+  const [vocabularyScore, setVocabularyScore] = useState(86);
   const [feedback, setFeedback] = useState("");
+  const [analysisSpokenFeedback, setAnalysisSpokenFeedback] = useState("");
+  const [isAnalysisLoading, setIsAnalysisLoading] = useState(false);
+  const [isFeedbackSpeaking, setIsFeedbackSpeaking] = useState(false);
 
   // Voice orb animation
   const [orbScale, setOrbScale] = useState(1);
   const orbAnimationRef = useRef<number>();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const speechRecognitionRef = useRef<any>(null);
+  const dictationBaseTextRef = useRef<string>("");
+  const dictationFinalTextRef = useRef<string>("");
+  const liveFinalBufferRef = useRef<string>("");
+  const liveFinalDebounceRef = useRef<number | null>(null);
+  const isLiveStoppedRef = useRef<boolean>(true);
+  const isLiveTurnInFlightRef = useRef<boolean>(false);
+  const analysisDebounceRef = useRef<number | null>(null);
+  const isAnalysisInFlightRef = useRef<boolean>(false);
 
   const t = {
     en: {
@@ -127,8 +189,10 @@ export function ConversationScreen({
       pronunciation: "Pronunciation",
       fluency: "Fluency",
       grammar: "Grammar",
+      vocabulary: "Vocabulary",
       feedback: "Feedback",
       listenFeedback: "Listen to Feedback",
+      generatingAnalysis: "Generating analysis...",
       settings: "Settings",
       aiVoiceSpeed: "AI Voice Speed",
       slow: "Slow",
@@ -175,8 +239,10 @@ export function ConversationScreen({
       pronunciation: "Telaffuz",
       fluency: "Akıcılık",
       grammar: "Gramer",
+      vocabulary: "Kelime Haznesi",
       feedback: "Geri Bildirim",
       listenFeedback: "Geri Bildirimi Dinle",
+      generatingAnalysis: "Analiz hazırlanıyor...",
       settings: "Ayarlar",
       aiVoiceSpeed: "AI Ses Hızı",
       slow: "Yavaş",
@@ -198,6 +264,27 @@ export function ConversationScreen({
   };
 
   const content = t[language];
+
+  useEffect(() => {
+    return () => {
+      try {
+        if (speechRecognitionRef.current) {
+          speechRecognitionRef.current.onresult = null;
+          speechRecognitionRef.current.onerror = null;
+          speechRecognitionRef.current.onend = null;
+          speechRecognitionRef.current.stop?.();
+        }
+      } catch {
+        // ignore
+      }
+
+      try {
+        window.speechSynthesis?.cancel?.();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
 
   // Initialize with greeting message (FR21)
  // Initialize Session (Gerçek Backend Bağlantısı)
@@ -228,7 +315,10 @@ export function ConversationScreen({
         else {
           console.log("🔄 Yeni sohbet oturumu başlatılıyor... Mode:", mode, "Level:", level);
           const response = await conversationAPI.startSession(mode, level);
-          if (response.success && response.data) {
+          console.log("📥 startSession response:", response);
+          
+          if (response.success && response.data && response.data.sessionId) {
+            console.log("✅ Oturum başarıyla başlatıldı, sessionId:", response.data.sessionId);
             setCurrentSessionId(response.data.sessionId);
             // Karşılama mesajı ekle
             setMessages([{
@@ -238,15 +328,219 @@ export function ConversationScreen({
               timestamp: new Date(),
             }]);
             console.log("✅ Yeni oturum açıldı:", response.data.sessionId);
+          } else {
+            // Oturum başlatılamadı, kullanıcıya hata mesajı göster
+            console.error("❌ Oturum başlatılamadı. Response:", JSON.stringify(response, null, 2));
+            const errorMessage: Message = {
+              id: "error-" + Date.now(),
+              type: "ai",
+              text: language === "en"
+                ? `Sorry, I couldn't start the conversation session: ${response.error || "Unknown error"}. Please try again.`
+                : `Üzgünüm, sohbet oturumu başlatılamadı: ${response.error || "Bilinmeyen hata"}. Lütfen tekrar deneyin.`,
+              timestamp: new Date(),
+            };
+            setMessages([errorMessage]);
           }
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error("❌ Oturum hatası:", error);
+        const errorMessage: Message = {
+          id: "error-" + Date.now(),
+          type: "ai",
+          text: language === "en"
+            ? `Sorry, an error occurred while starting the conversation: ${error.message || "Unknown error"}. Please check if the AI service is running on http://127.0.0.1:8000`
+            : `Üzgünüm, sohbet başlatılırken bir hata oluştu: ${error.message || "Bilinmeyen hata"}. Lütfen AI servisinin http://127.0.0.1:8000 adresinde çalıştığından emin olun.`,
+          timestamp: new Date(),
+        };
+        setMessages([errorMessage]);
       }
     };
 
     initSession();
-  }, [sessionId]); // sessionId değişirse tekrar çalışır
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, mode]); // Sadece sessionId ve mode değiştiğinde çalış
+
+  useEffect(() => {
+    if (!showSessionsSidebar && showHamburgerMenu) {
+      setShowHamburgerMenu(false);
+    }
+  }, [showSessionsSidebar, showHamburgerMenu]);
+
+  useEffect(() => {
+    if (!showSettings) return;
+    setDraftVoiceSpeed(voiceSpeed);
+    setDraftAccent(accent);
+    setDraftMicSensitivity(micSensitivity);
+    setDraftNoiseReduction(noiseReduction);
+  }, [showSettings, voiceSpeed, accent, micSensitivity, noiseReduction]);
+
+  const extractJsonObject = (raw: string) => {
+    const start = raw.indexOf("{");
+    const end = raw.lastIndexOf("}");
+    if (start === -1 || end === -1 || end <= start) return null;
+    return raw.slice(start, end + 1);
+  };
+
+  const buildLearnerTranscript = () => {
+    const learner = messages
+      .filter((m) => m.type === "user")
+      .slice(-25)
+      .map((m) => (m.text || "").trim())
+      .filter(Boolean);
+    return learner.map((t, i) => `Utterance ${i + 1}: ${t}`).join("\n");
+  };
+
+  const clampScore = (value: any, fallback: number) => {
+    const n = typeof value === "number" ? value : Number(value);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(100, Math.round(n)));
+  };
+
+  const requestConversationAnalysis = async (opts?: { force?: boolean }) => {
+    if (!opts?.force && isAnalysisInFlightRef.current) return;
+    if (messages.filter((m) => m.type === "user").length === 0) return;
+
+    isAnalysisInFlightRef.current = true;
+    setIsAnalysisLoading(true);
+
+    try {
+      const ensuredSessionId = await ensureSessionIdForLive();
+      const candidateIds = [currentSessionId, ensuredSessionId, getUserId()].filter(
+        (v): v is string => typeof v === "string" && v.trim().length > 0
+      );
+      const transcript = buildLearnerTranscript();
+
+      const prompt =
+        language === "en"
+          ? `You are an expert English speaking coach.
+
+Analyze ONLY the learner utterances below. Ignore any AI messages (none are provided).
+
+Important: You are analyzing text, so pronunciation is an estimate (use spelling/phonetics/typical mistakes as proxy). Fluency is an estimate based on flow, pauses, and natural phrasing.
+
+Return ONLY valid JSON (no markdown, no code fences, no extra keys) with this exact shape:
+{"scores":{"pronunciation":0,"fluency":0,"grammar":0,"vocabulary":0},"feedback":"","spoken_feedback":""}
+
+Learner utterances:
+${transcript}`
+          : `Sen uzman bir İngilizce konuşma koçusun.
+
+Aşağıdaki SADECE öğrencinin (User) cümlelerini analiz et. AI mesajlarını görmezden gel (burada yok).
+
+Önemli: Ses kaydı yok, sadece metin var. Bu yüzden telaffuz ve akıcılık tahminidir (yazım/phonetics/kalıp hataları üzerinden).
+
+SADECE geçerli JSON döndür (markdown yok, kod bloğu yok, ekstra alan yok). Format TAM olarak şu olsun:
+{"scores":{"pronunciation":0,"fluency":0,"grammar":0,"vocabulary":0},"feedback":"","spoken_feedback":""}
+
+Öğrenci cümleleri:
+${transcript}`;
+
+      let raw = "";
+      for (const id of candidateIds) {
+        const response = await conversationAPI.sendMessage(id, prompt, mode);
+        raw = (response.success && response.data?.reply ? response.data.reply : "").toString();
+        if (raw.trim()) break;
+      }
+      const jsonText = extractJsonObject(raw);
+      if (!jsonText) {
+        setFeedback(
+          language === "en"
+            ? "I couldn't generate an analysis yet. Please send a few messages and try again."
+            : "Henüz analiz oluşturamadım. Birkaç mesaj gönderip tekrar deneyin."
+        );
+        return;
+      }
+
+      const parsed = JSON.parse(jsonText);
+      const scores = parsed?.scores || {};
+
+      setPronunciationScore((prev) => clampScore(scores.pronunciation, prev));
+      setFluencyScore((prev) => clampScore(scores.fluency, prev));
+      setGrammarScore((prev) => clampScore(scores.grammar, prev));
+      setVocabularyScore((prev) => clampScore(scores.vocabulary, prev));
+
+      if (typeof parsed?.feedback === "string") {
+        setFeedback(parsed.feedback);
+      }
+      if (typeof parsed?.spoken_feedback === "string") {
+        setAnalysisSpokenFeedback(parsed.spoken_feedback);
+      }
+      if (
+        typeof parsed?.feedback !== "string" &&
+        typeof parsed?.spoken_feedback !== "string"
+      ) {
+        setFeedback(
+          language === "en"
+            ? "Analysis generated but feedback text was missing. Please try again."
+            : "Analiz üretildi ancak geri bildirim metni eksik. Lütfen tekrar deneyin."
+        );
+      }
+    } catch (error) {
+      console.error("Failed to generate analysis:", error);
+      setFeedback(
+        language === "en"
+          ? "Analysis failed. Please try again."
+          : "Analiz başarısız oldu. Lütfen tekrar deneyin."
+      );
+    } finally {
+      isAnalysisInFlightRef.current = false;
+      setIsAnalysisLoading(false);
+    }
+  };
+
+  const handleListenFeedback = async () => {
+    try {
+      const hadFeedback = Boolean((analysisSpokenFeedback || feedback || "").trim());
+
+      if (!hadFeedback) {
+        await requestConversationAnalysis({ force: true });
+        const generated = (analysisSpokenFeedback || feedback || "").trim();
+        if (!generated) {
+          alert(
+            language === "en"
+              ? "No feedback available yet. Please try again after chatting a bit more."
+              : "Henüz geri bildirim yok. Biraz daha sohbet edip tekrar deneyin."
+          );
+          return;
+        }
+
+        alert(
+          language === "en"
+            ? "Feedback is ready. Click 'Listen to Feedback' again to hear it."
+            : "Geri bildirim hazır. Dinlemek için 'Geri Bildirimi Dinle' butonuna tekrar basın."
+        );
+        return;
+      }
+
+      setIsFeedbackSpeaking(true);
+      try {
+        await speakAiText((analysisSpokenFeedback || feedback || "").trim());
+      } finally {
+        setIsFeedbackSpeaking(false);
+      }
+    } catch (error) {
+      console.error("Failed to speak feedback:", error);
+      setIsFeedbackSpeaking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!showAnalysis) return;
+    if (analysisDebounceRef.current) {
+      window.clearTimeout(analysisDebounceRef.current);
+    }
+    analysisDebounceRef.current = window.setTimeout(() => {
+      void requestConversationAnalysis();
+    }, 700);
+
+    return () => {
+      if (analysisDebounceRef.current) {
+        window.clearTimeout(analysisDebounceRef.current);
+        analysisDebounceRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showAnalysis, messages.length]);
 
   // Auto-scroll to bottom
   useEffect(() => {
@@ -281,11 +575,7 @@ export function ConversationScreen({
     const messageText = inputText.trim();
     if (!messageText) return;
 
-    if (!currentSessionId) {
-        console.warn("⚠️ Oturum henüz hazır değil, lütfen bekleyin.");
-        return; 
-    }
-
+    // Kullanıcının mesajını önce göster
     const userMessage: Message = {
       id: Date.now().toString(),
       type: "user",
@@ -296,12 +586,35 @@ export function ConversationScreen({
     setInputText("");
     setIsSendingMessage(true);
 
+    // Eğer currentSessionId yoksa, otomatik olarak oturum başlatmayı dene
+    let sessionIdToUse = currentSessionId;
+    if (!sessionIdToUse) {
+      console.log("⚠️ Session ID yok, oturum başlatılıyor...");
+      try {
+        const startResponse = await conversationAPI.startSession(mode, level);
+        if (startResponse.success && startResponse.data && startResponse.data.sessionId) {
+          sessionIdToUse = startResponse.data.sessionId;
+          setCurrentSessionId(sessionIdToUse);
+          console.log("✅ Otomatik oturum başlatıldı:", sessionIdToUse);
+        } else {
+          // Oturum başlatılamadı, user_id kullan (AI servisi user_id'yi de kabul ediyor)
+          sessionIdToUse = getUserId() || "demo";
+          console.log("⚠️ Oturum başlatılamadı, user_id kullanılıyor:", sessionIdToUse);
+        }
+      } catch (error) {
+        console.error("❌ Oturum başlatma hatası:", error);
+        // Hata olsa bile user_id kullan (sessizce)
+        sessionIdToUse = getUserId() || "demo";
+        console.log("⚠️ Hata olsa bile user_id kullanılıyor:", sessionIdToUse);
+      }
+    }
+
     try {
-      console.log("💬 Sending message:", { sessionId: currentSessionId, message: messageText });
+      console.log("💬 Sending message:", { sessionId: sessionIdToUse, message: messageText });
       
       // Send message to API
       const response = await conversationAPI.sendMessage(
-        currentSessionId,
+        sessionIdToUse,
         messageText,
         mode
       );
@@ -366,6 +679,120 @@ export function ConversationScreen({
   };
 
   const handleMicToggle = async () => {
+    const SpeechRecognitionCtor =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (SpeechRecognitionCtor) {
+      if (isRecording) {
+        try {
+          speechRecognitionRef.current?.stop?.();
+        } finally {
+          setIsRecording(false);
+          setTranscription("");
+        }
+        return;
+      }
+
+      dictationBaseTextRef.current = inputText.trimEnd();
+      dictationFinalTextRef.current = "";
+
+      // Force browser to request microphone permission (if not already granted)
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: getNoiseReductionConstraints(noiseReduction),
+        });
+        stream.getTracks().forEach((track) => track.stop());
+      } catch (error) {
+        console.error("Microphone permission denied:", error);
+        setIsRecording(false);
+        setTranscription("");
+        alert(
+          language === "en"
+            ? "Microphone permission is required to use voice input."
+            : "Sesli giriş için mikrofon izni gereklidir."
+        );
+        return;
+      }
+
+      const recognition =
+        speechRecognitionRef.current || new SpeechRecognitionCtor();
+      speechRecognitionRef.current = recognition;
+
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = "en-US";
+      recognition.maxAlternatives = 1;
+
+      recognition.onresult = (event: any) => {
+        let interimText = "";
+
+        const startIndex =
+          typeof event.resultIndex === "number" ? event.resultIndex : 0;
+
+        for (let i = startIndex; i < event.results.length; i++) {
+          const result = event.results[i];
+          const transcript = (result?.[0]?.transcript || "").toString();
+          if (!transcript) continue;
+          if (result.isFinal) {
+            dictationFinalTextRef.current =
+              `${dictationFinalTextRef.current} ${transcript}`.trim();
+          } else {
+            interimText += transcript;
+          }
+        }
+
+        const finalText = dictationFinalTextRef.current.trim();
+        interimText = interimText.trim();
+
+        const combined = (interimText || finalText).trim();
+        if (!combined) return;
+
+        if (/[çğıöşüİ]/i.test(combined)) {
+          setTranscription(
+            language === "en"
+              ? "Please speak English only."
+              : "Lütfen sadece İngilizce konuşun."
+          );
+          return;
+        }
+
+        const base = dictationBaseTextRef.current;
+        const next = [base, finalText, interimText]
+          .filter(Boolean)
+          .join(" ")
+          .replace(/\s+/g, " ");
+
+        setInputText(next);
+        setTranscription(combined);
+      };
+
+      recognition.onerror = () => {
+        setIsRecording(false);
+        setTranscription("");
+        alert(
+          language === "en"
+            ? "Speech recognition failed. Please check microphone permissions."
+            : "Ses tanıma başarısız oldu. Lütfen mikrofon izinlerini kontrol edin."
+        );
+      };
+
+      recognition.onend = () => {
+        setIsRecording(false);
+        setTranscription("");
+      };
+
+      try {
+        setIsRecording(true);
+        setTranscription(language === "en" ? "Listening..." : "Dinleniyor...");
+        recognition.start();
+        return;
+      } catch (error) {
+        setIsRecording(false);
+        setTranscription("");
+        console.error("Failed to start speech recognition:", error);
+      }
+    }
+
     if (isRecording) {
       // Stop recording
       if (mediaRecorder && mediaRecorder.state === "recording") {
@@ -376,7 +803,7 @@ export function ConversationScreen({
       // Start recording
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
-          audio: true,
+          audio: getNoiseReductionConstraints(noiseReduction),
         });
         const recorder = new MediaRecorder(stream);
         const chunks: Blob[] = [];
@@ -397,40 +824,32 @@ export function ConversationScreen({
 
             if (response.success && response.data) {
               const transcribedText = response.data.text;
-              setTranscription(transcribedText);
 
-              // Add user message with transcribed text
-              setTimeout(() => {
-                const userMessage: Message = {
-                  id: Date.now().toString(),
-                  type: "user",
-                  text: transcribedText,
-                  timestamp: new Date(),
-                };
-                setMessages((prev) => [...prev, userMessage]);
-                setTranscription("");
-
-                // Get AI response
-                handleSendMessageFromTranscription(transcribedText);
-              }, 1000);
+              if (/[çğıöşüİ]/i.test(transcribedText)) {
+                setTranscription(
+                  language === "en"
+                    ? "Please speak English only."
+                    : "Lütfen sadece İngilizce konuşun."
+                );
+              } else {
+                setTranscription(transcribedText);
+                setInputText((prev) => {
+                  const base = prev.trimEnd();
+                  const next = transcribedText.trim();
+                  return base ? `${base} ${next}` : next;
+                });
+                setTimeout(() => setTranscription(""), 800);
+              }
             } else {
               // Fallback mock transcription
-              setTranscription(
-                "Hello, I would like to practice my English speaking skills."
-              );
-              setTimeout(() => {
-                const userMessage: Message = {
-                  id: Date.now().toString(),
-                  type: "user",
-                  text: "Hello, I would like to practice my English speaking skills.",
-                  timestamp: new Date(),
-                };
-                setMessages((prev) => [...prev, userMessage]);
-                setTranscription("");
-                handleSendMessageFromTranscription(
-                  "Hello, I would like to practice my English speaking skills."
-                );
-              }, 2000);
+              const mock =
+                "Hello, I would like to practice my English speaking skills.";
+              setTranscription(mock);
+              setInputText((prev) => {
+                const base = prev.trimEnd();
+                return base ? `${base} ${mock}` : mock;
+              });
+              setTimeout(() => setTranscription(""), 800);
             }
           } catch (error) {
             console.error("Transcription failed:", error);
@@ -500,30 +919,293 @@ export function ConversationScreen({
     setInputText(example);
   };
 
+  const ensureSessionIdForLive = async () => {
+    let sessionIdToUse = currentSessionId;
+    if (sessionIdToUse) return sessionIdToUse;
+
+    try {
+      const startResponse = await conversationAPI.startSession(mode, level);
+      if (startResponse.success && startResponse.data?.sessionId) {
+        sessionIdToUse = startResponse.data.sessionId;
+        setCurrentSessionId(sessionIdToUse);
+        return sessionIdToUse;
+      }
+    } catch {
+      // ignore
+    }
+
+    return getUserId() || "demo";
+  };
+
+  const speakAiText = (text: string) => {
+    return new Promise<void>((resolve) => {
+      try {
+        const synth = window.speechSynthesis;
+        if (!synth || typeof window.SpeechSynthesisUtterance === "undefined") {
+          resolve();
+          return;
+        }
+
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang =
+          accent === "UK" ? "en-GB" : accent === "AU" ? "en-AU" : "en-US";
+        utterance.rate = voiceSpeed;
+        utterance.onend = () => resolve();
+        utterance.onerror = () => resolve();
+
+        const pickVoice = () => {
+          const voices = synth.getVoices?.() || [];
+          const target = utterance.lang.toLowerCase();
+          const voice =
+            voices.find((v) => (v.lang || "").toLowerCase() === target) ||
+            voices.find((v) => (v.lang || "").toLowerCase().startsWith("en"));
+          if (voice) utterance.voice = voice;
+        };
+
+        pickVoice();
+        synth.onvoiceschanged = () => pickVoice();
+
+        synth.speak(utterance);
+      } catch {
+        resolve();
+      }
+    });
+  };
+
+  const stopLiveRecognition = () => {
+    try {
+      speechRecognitionRef.current?.stop?.();
+    } catch {
+      // ignore
+    }
+  };
+
+  const startLiveRecognition = async () => {
+    const SpeechRecognitionCtor =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionCtor) {
+      alert(
+        language === "en"
+          ? "Live mode requires a browser that supports Speech Recognition (Chrome/Edge)."
+          : "Canlı mod için Speech Recognition destekleyen bir tarayıcı gerekir (Chrome/Edge)."
+      );
+      handleEndLive();
+      return;
+    }
+
+    // Force permission prompt if needed
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: getNoiseReductionConstraints(noiseReduction),
+      });
+      stream.getTracks().forEach((track) => track.stop());
+    } catch (error) {
+      console.error("Microphone permission denied:", error);
+      alert(
+        language === "en"
+          ? "Microphone permission is required to start Live mode."
+          : "Canlı modu başlatmak için mikrofon izni gereklidir."
+      );
+      handleEndLive();
+      return;
+    }
+
+    const recognition =
+      speechRecognitionRef.current || new SpeechRecognitionCtor();
+    speechRecognitionRef.current = recognition;
+
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "en-US";
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event: any) => {
+      if (isLiveStoppedRef.current) return;
+      if (isLiveTurnInFlightRef.current) return;
+
+      let interimText = "";
+
+      const startIndex =
+        typeof event.resultIndex === "number" ? event.resultIndex : 0;
+
+      for (let i = startIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        const transcript = (result?.[0]?.transcript || "").toString();
+        if (!transcript) continue;
+
+        if (result.isFinal) {
+          liveFinalBufferRef.current =
+            `${liveFinalBufferRef.current} ${transcript}`.trim();
+        } else {
+          interimText += transcript;
+        }
+      }
+
+      const combined = `${liveFinalBufferRef.current} ${interimText}`.trim();
+      if (combined) {
+        setTranscription(combined);
+      }
+
+      if (liveFinalDebounceRef.current) {
+        window.clearTimeout(liveFinalDebounceRef.current);
+      }
+
+      const liveDebounceMs = Math.max(
+        400,
+        Math.min(1200, Math.round(1200 - (micSensitivity / 100) * 800))
+      );
+
+      // When user pauses briefly, treat accumulated final buffer as an utterance
+      liveFinalDebounceRef.current = window.setTimeout(async () => {
+        if (isLiveStoppedRef.current) return;
+        if (isLiveTurnInFlightRef.current) return;
+
+        const finalUtterance = liveFinalBufferRef.current.trim();
+        liveFinalBufferRef.current = "";
+        setTranscription("");
+
+        if (!finalUtterance) return;
+
+        if (/[çğıöşüİ]/i.test(finalUtterance)) {
+          setTranscription(
+            language === "en"
+              ? "Please speak English only."
+              : "Lütfen sadece İngilizce konuşun."
+          );
+          window.setTimeout(() => setTranscription(""), 1200);
+          return;
+        }
+
+        isLiveTurnInFlightRef.current = true;
+        setLiveStatus("speaking");
+
+        // Stop recognition while AI speaks
+        stopLiveRecognition();
+
+        const userMessage: Message = {
+          id: Date.now().toString(),
+          type: "user",
+          text: finalUtterance,
+          timestamp: new Date(),
+        };
+        setMessages((prev) => [...prev, userMessage]);
+
+        try {
+          const sessionIdToUse = await ensureSessionIdForLive();
+          const response = await conversationAPI.sendMessage(
+            sessionIdToUse,
+            finalUtterance,
+            mode
+          );
+
+          const aiText =
+            response.success && response.data?.reply
+              ? response.data.reply
+              : language === "en"
+              ? "Sorry, I couldn't get a response. Please try again."
+              : "Üzgünüm, yanıt alınamadı. Lütfen tekrar deneyin.";
+
+          const aiMessage: Message = {
+            id: (Date.now() + 1).toString(),
+            type: "ai",
+            text: aiText,
+            timestamp: new Date(),
+          };
+          setMessages((prev) => [...prev, aiMessage]);
+
+          await speakAiText(aiText);
+        } catch (error) {
+          console.error("Live mode AI turn failed:", error);
+        } finally {
+          isLiveTurnInFlightRef.current = false;
+          if (!isLiveStoppedRef.current) {
+            setLiveStatus("listening");
+            try {
+              await startLiveRecognition();
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }, liveDebounceMs);
+    };
+
+    recognition.onerror = (event: any) => {
+      console.error("Live SpeechRecognition error:", event);
+      if (!isLiveStoppedRef.current) {
+        setLiveStatus("listening");
+      }
+    };
+
+    recognition.onend = () => {
+      if (isLiveStoppedRef.current) return;
+      if (isLiveTurnInFlightRef.current) return;
+      // Some browsers stop automatically after silence; restart to keep it live
+      try {
+        recognition.start();
+      } catch {
+        // ignore
+      }
+    };
+
+    try {
+      recognition.start();
+    } catch (error) {
+      console.error("Failed to start Live SpeechRecognition:", error);
+      handleEndLive();
+    }
+  };
+
   const handleStartLive = () => {
+    if (isLiveMode) return;
+    isLiveStoppedRef.current = false;
     setIsLiveMode(true);
     setLiveStatus("listening");
     setShowScores(false); // Reset scores when starting new conversation
-
-    // Simulate live conversation flow
-    setTimeout(() => {
-      setLiveStatus("speaking");
-
-      setTimeout(() => {
-        setLiveStatus("listening");
-
-        // Continue the loop
-        setTimeout(() => {
-          setLiveStatus("speaking");
-        }, 3000);
-      }, 4000);
-    }, 3000);
+    void startLiveRecognition();
   };
 
   const handleEndLive = () => {
+    isLiveStoppedRef.current = true;
+    if (liveFinalDebounceRef.current) {
+      window.clearTimeout(liveFinalDebounceRef.current);
+      liveFinalDebounceRef.current = null;
+    }
+    liveFinalBufferRef.current = "";
+    isLiveTurnInFlightRef.current = false;
+    setTranscription("");
+    stopLiveRecognition();
+    try {
+      window.speechSynthesis?.cancel?.();
+    } catch {
+      // ignore
+    }
     setIsLiveMode(false);
     setLiveStatus("idle");
     setShowScores(true); // Show scores when conversation ends
+  };
+
+  const handleSaveSettings = () => {
+    setVoiceSpeed(draftVoiceSpeed);
+    setAccent(draftAccent);
+    setMicSensitivity(draftMicSensitivity);
+    setNoiseReduction(draftNoiseReduction);
+    try {
+      window.localStorage.setItem(
+        "conversationSettings",
+        JSON.stringify({
+          voiceSpeed: draftVoiceSpeed,
+          accent: draftAccent,
+          micSensitivity: draftMicSensitivity,
+          noiseReduction: draftNoiseReduction,
+        })
+      );
+    } catch {
+      // ignore
+    }
+    setShowSettings(false);
   };
 
   const handleNewChat = () => {
@@ -559,19 +1241,29 @@ export function ConversationScreen({
   };
 
   return (
-    <div className="h-screen bg-white dark:bg-gray-900 flex">
+    <div className={`${embedded ? "h-full" : "h-screen"} bg-white dark:bg-gray-900 flex overflow-hidden`}>
       {/* MAIN CHAT AREA */}
-      <div className="flex-1 flex flex-col w-full">
+      <div className="flex-1 flex flex-col w-full min-h-0">
         {/* Top Bar */}
         <header className="h-14 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between px-6">
           <div className="flex items-center gap-3">
-            {/* Hamburger Menu Button */}
             <button
-              onClick={() => setShowHamburgerMenu(!showHamburgerMenu)}
+              onClick={onBack}
               className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-all"
+              aria-label={language === "en" ? "Back" : "Geri"}
+              title={language === "en" ? "Back" : "Geri"}
             >
-              <Menu className="w-5 h-5 text-gray-700 dark:text-gray-300" />
+              <ChevronLeft className="w-5 h-5 text-gray-700 dark:text-gray-300" />
             </button>
+            {/* Hamburger Menu Button */}
+            {showSessionsSidebar && (
+              <button
+                onClick={() => setShowHamburgerMenu(!showHamburgerMenu)}
+                className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-all"
+              >
+                <Menu className="w-5 h-5 text-gray-700 dark:text-gray-300" />
+              </button>
+            )}
             <div className="w-8 h-8 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full"></div>
             <div>
               <h2
@@ -943,6 +1635,11 @@ export function ConversationScreen({
 
             {/* Scores */}
             <div className="space-y-4">
+              {isAnalysisLoading && (
+                <div className="text-xs text-gray-500 dark:text-gray-400">
+                  {content.generatingAnalysis}
+                </div>
+              )}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-sm text-gray-700 dark:text-gray-300">
@@ -993,6 +1690,23 @@ export function ConversationScreen({
                   />
                 </div>
               </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-sm text-gray-700 dark:text-gray-300">
+                    {content.vocabulary}
+                  </span>
+                  <span className="text-orange-600 dark:text-orange-400 font-bold">
+                    {vocabularyScore}%
+                  </span>
+                </div>
+                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                  <div
+                    className="bg-orange-500 h-2 rounded-full"
+                    style={{ width: `${vocabularyScore}%` }}
+                  />
+                </div>
+              </div>
             </div>
 
             {/* Feedback */}
@@ -1003,46 +1717,27 @@ export function ConversationScreen({
               <p className="text-blue-800 dark:text-blue-200 text-sm">
                 {feedback || "Keep practicing! Your English is improving."}
               </p>
-              <button className="w-full mt-3 flex items-center justify-center gap-2 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm">
-                <Headphones className="w-4 h-4" />
+              <button
+                onClick={() => void handleListenFeedback()}
+                disabled={isAnalysisLoading}
+                className="w-full mt-3 flex items-center justify-center gap-2 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm"
+              >
+                <Headphones
+                  className={`w-4 h-4 ${
+                    isFeedbackSpeaking
+                      ? "text-red-500 animate-pulse"
+                      : "text-white"
+                  }`}
+                />
                 {content.listenFeedback}
               </button>
-            </div>
-
-            {/* Mode Toggle */}
-            <div>
-              <h4 className="text-gray-900 dark:text-white mb-2 text-sm font-semibold">
-                {content.conversationMode}
-              </h4>
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setConversationMode("free")}
-                  className={`flex-1 py-2 px-3 rounded-lg text-sm transition-all ${
-                    conversationMode === "free"
-                      ? "bg-[#4A6CF7] text-white"
-                      : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
-                  }`}
-                >
-                  {content.freeConversation}
-                </button>
-                <button
-                  onClick={() => setConversationMode("guided")}
-                  className={`flex-1 py-2 px-3 rounded-lg text-sm transition-all ${
-                    conversationMode === "guided"
-                      ? "bg-[#4A6CF7] text-white"
-                      : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
-                  }`}
-                >
-                  {content.guidedScenario}
-                </button>
-              </div>
             </div>
           </div>
         </div>
       )}
 
       {/* Hamburger Menu Overlay */}
-      {showHamburgerMenu && (
+      {showSessionsSidebar && showHamburgerMenu && (
         <>
           {/* Backdrop */}
           <div
@@ -1183,14 +1878,14 @@ export function ConversationScreen({
                   min="0.5"
                   max="2"
                   step="0.1"
-                  value={voiceSpeed}
-                  onChange={(e) => setVoiceSpeed(parseFloat(e.target.value))}
+                  value={draftVoiceSpeed}
+                  onChange={(e) => setDraftVoiceSpeed(parseFloat(e.target.value))}
                   className="flex-1"
                 />
                 <span className="text-xs text-gray-500">{content.fast}</span>
               </div>
               <div className="text-center text-xs text-gray-600 dark:text-gray-400 mt-1">
-                {voiceSpeed.toFixed(1)}x
+                {draftVoiceSpeed.toFixed(1)}x
               </div>
             </div>
 
@@ -1199,8 +1894,8 @@ export function ConversationScreen({
                 {content.accent}
               </label>
               <select
-                value={accent}
-                onChange={(e) => setAccent(e.target.value)}
+                value={draftAccent}
+                onChange={(e) => setDraftAccent(e.target.value)}
                 className="w-full px-3 py-2 bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white rounded-lg border border-gray-200 dark:border-gray-600"
               >
                 <option value="US">US English</option>
@@ -1217,12 +1912,12 @@ export function ConversationScreen({
                 type="range"
                 min="0"
                 max="100"
-                value={micSensitivity}
-                onChange={(e) => setMicSensitivity(parseInt(e.target.value))}
+                value={draftMicSensitivity}
+                onChange={(e) => setDraftMicSensitivity(parseInt(e.target.value))}
                 className="w-full"
               />
               <div className="text-center text-xs text-gray-600 dark:text-gray-400 mt-1">
-                {micSensitivity}%
+                {draftMicSensitivity}%
               </div>
             </div>
 
@@ -1231,20 +1926,28 @@ export function ConversationScreen({
                 {content.noiseReduction}
               </label>
               <button
-                onClick={() => setNoiseReduction(!noiseReduction)}
+                onClick={() => setDraftNoiseReduction(!draftNoiseReduction)}
                 className={`relative w-12 h-6 rounded-full transition-all ${
-                  noiseReduction
+                  draftNoiseReduction
                     ? "bg-[#4A6CF7]"
                     : "bg-gray-300 dark:bg-gray-600"
                 }`}
               >
                 <div
                   className={`absolute top-1 left-1 w-4 h-4 bg-white rounded-full transition-transform ${
-                    noiseReduction ? "transform translate-x-6" : ""
+                    draftNoiseReduction ? "transform translate-x-6" : ""
                   }`}
                 />
               </button>
             </div>
+
+            <button
+              onClick={handleSaveSettings}
+              className="w-full mt-2 px-4 py-2.5 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg transition-all"
+              style={{ fontFamily: "Inter, sans-serif", fontWeight: 600 }}
+            >
+              {language === "en" ? "Save" : "Kaydet"}
+            </button>
           </div>
         </div>
       )}
