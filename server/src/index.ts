@@ -1,8 +1,15 @@
 import "reflect-metadata";
+import dotenv from "dotenv";
+import path from "path";
 import express from "express";
 import cors from "cors";
+import multer from "multer";
+import FormData from "form-data";
 import bcrypt from "bcrypt"; // Şifreleme için
 import { AppDataSource } from "./config/data-source";
+
+// .env dosyasını yükle
+dotenv.config({ path: path.resolve(__dirname, "../.env") });
 import { User } from "./entities/User.entity";
 import { Conversation } from "./entities/Conversation.entity";
 import { Message } from "./entities/Message.entity";
@@ -19,11 +26,15 @@ const app = express();
 
 // Middleware'ler
 app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
 app.use(cors({
     origin: ["http://localhost:3000", "http://localhost:3001", "http://localhost:5173"], // Frontend adresleri
     methods: ["GET", "POST", "PUT", "DELETE"],
     credentials: true
 }));
+
+// Multer configuration for file uploads
+const upload = multer({ storage: multer.memoryStorage() });
 
 // Health check endpoint
 app.get("/api/health", (req, res) => {
@@ -44,6 +55,14 @@ app.post("/api/auth/signup", async (req, res) => {
         const { name, email, password, enable2FA } = req.body;
 
         console.log("📝 Signup request:", { name, email, enable2FA: enable2FA || false });
+
+        // MySQL bağlantısını kontrol et
+        if (!AppDataSource.isInitialized) {
+            return res.status(503).json({ 
+                success: false, 
+                message: "Veritabanı bağlantısı yok. MySQL şifresini server/.env dosyasına ekleyin: DB_PASSWORD=şifreniz" 
+            });
+        }
 
         const userRepository = AppDataSource.getRepository(User);
 
@@ -908,33 +927,130 @@ app.get("/api/auth/2fa-status", async (req, res) => {
 AppDataSource.initialize()
     .then(() => {
         console.log("✅ Veritabanı bağlantısı BAŞARILI!");
-
+    })
+    .catch((dbError) => {
+        console.warn("⚠️ Veritabanı bağlantısı başarısız, bazı özellikler çalışmayabilir:", dbError.message);
+        console.log("💡 MySQL şifresini server/.env dosyasına ekleyin: DB_PASSWORD=şifreniz");
+    })
+    .finally(() => {
+        // Veritabanı bağlantısı olsun ya da olmasın, server'ı başlat
         // ==========================================
 // KONUŞMA (CONVERSATION) ROUTE'LARI
 // ==========================================
 
+// Helper function: Get initial greeting based on mode and level
+function getInitialGreeting(mode: string, level: string): string {
+    const modeLower = (mode || "daily").toLowerCase();
+    const levelUpper = (level || "B1").toUpperCase();
+    
+    const greetings: Record<string, Record<string, string>> = {
+        daily: {
+            A1: "Hello! How are you today? I'm here to help you practice English. What did you do today?",
+            A2: "Hi there! How's your day going? I'd love to chat with you in English. Tell me about something interesting that happened to you recently.",
+            B1: "Hello! Nice to meet you. I'm here to help you practice English conversation. What would you like to talk about today? Maybe your hobbies, work, or recent experiences?",
+            B2: "Hi! Great to connect with you. I'm excited to have a conversation in English. What's on your mind today? Feel free to share your thoughts, experiences, or anything you'd like to discuss.",
+            C1: "Hello! I'm delighted to have this opportunity to practice English with you. What topic would you like to explore today? Whether it's current events, personal interests, or deeper discussions, I'm here to engage.",
+            C2: "Greetings! I'm looking forward to our conversation. What would you like to discuss? I'm open to any topic—from nuanced perspectives on current affairs to philosophical discussions or anything that interests you.",
+        },
+        interview: {
+            A1: "Hello! Welcome to your job interview practice. I will ask you simple questions. Tell me about yourself.",
+            A2: "Good morning! Thank you for coming. Let's practice a job interview. Can you tell me a little about yourself and your experience?",
+            B1: "Hello! Welcome to your interview practice session. I'll be asking you some questions similar to a real job interview. To start, could you please introduce yourself and tell me about your background?",
+            B2: "Good day! Thank you for taking the time to practice with me today. I'll be conducting a mock job interview to help you prepare. Let's begin: Could you walk me through your professional background and what brings you here today?",
+            C1: "Good morning! I appreciate you joining me for this interview practice session. I'd like to understand your professional journey and what motivates you. Could you start by giving me an overview of your career path and key achievements?",
+            C2: "Good day! I'm pleased to have this opportunity to discuss your professional profile. Let's begin with a comprehensive overview: Could you elaborate on your career trajectory, highlighting significant milestones and what drives your professional aspirations?",
+        },
+        academic: {
+            A1: "Hello! Welcome to academic English practice. Today we will talk about simple topics. What subject do you study?",
+            A2: "Hello! I'm here to help you practice academic English. Let's discuss your studies. What is your field of study?",
+            B1: "Hello! Welcome to our academic English practice session. I'm here to help you improve your academic communication skills. What field of study are you pursuing, and what specific topic would you like to discuss today?",
+            B2: "Greetings! I'm delighted to assist you with academic English practice. Let's engage in a scholarly discussion. Could you tell me about your research interests or the academic field you're working in? What particular aspect would you like to explore?",
+            C1: "Good day! I'm pleased to facilitate this academic English practice session. Let's engage in a substantive discussion. I'd be interested to hear about your research focus, academic background, or any particular scholarly topic you'd like to explore in depth.",
+            C2: "Greetings! I'm honored to engage in this academic discourse with you. Let's delve into a sophisticated academic discussion. I'd appreciate if you could share your research domain, current scholarly interests, or any complex academic concepts you'd like to examine and discuss.",
+        },
+    };
+    
+    const modeGreetings = greetings[modeLower] || greetings.daily;
+    const greeting = modeGreetings[levelUpper] || modeGreetings.B1 || "Hello! How can I help you practice English today?";
+    
+    return greeting;
+}
+
 // 1. YENİ SOHBET BAŞLAT
 app.post("/api/conversation/start", async (req, res) => {
     try {
-        const userId = req.headers["x-user-id"];
+        const userIdRaw = req.headers["x-user-id"];
+        const userId = Array.isArray(userIdRaw) ? userIdRaw[0] : userIdRaw;
         const { mode, level } = req.body;
 
         if (!userId) return res.status(401).json({ success: false, message: "Yetkisiz işlem" });
 
         const conversationRepo = AppDataSource.getRepository(Conversation);
+        const messageRepo = AppDataSource.getRepository(Message);
+        
+        // Get user level from database if not provided
+        let userLevel = level || "B1";
+        if (!level && userId) {
+            try {
+                const userRepo = AppDataSource.getRepository(User);
+                const user = await userRepo.findOneBy({ id: userId as string });
+                if (user && user.currentLevel) {
+                    userLevel = user.currentLevel;
+                }
+            } catch (err) {
+                console.log("⚠️ Could not fetch user level, using default B1");
+            }
+        }
         
         const newSession = conversationRepo.create({
             userId: userId as string,
-            mode: mode || "free",
-            level: level || "A1",
+            mode: mode || "daily",
+            level: userLevel,
             status: "active"
         });
 
         await conversationRepo.save(newSession);
 
+        // Generate mode and level-specific initial greeting (hardcoded, no AI service call)
+        const initialMessage = getInitialGreeting(mode || "daily", userLevel);
+        console.log(`✅ Başlangıç mesajı oluşturuldu (${mode || "daily"}, ${userLevel}):`, initialMessage.substring(0, 50) + "...");
+        
+        // Save initial AI message to database
+        const aiMsg = messageRepo.create({
+            conversationId: newSession.id,
+            role: "ai",
+            content: initialMessage
+        });
+        await messageRepo.save(aiMsg);
+
+        // Add initial message to AI service session history (so AI knows it sent this message)
+        try {
+            const AI_API_BASE_URL = process.env.AI_API_URL || "http://127.0.0.1:7000/api";
+            // Silently add to AI session history (don't wait for response, fire and forget)
+            fetch(`${AI_API_BASE_URL}/chat/start`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                    user_id: userId,
+                    session_id: newSession.id,
+                    mode: mode || "daily",
+                    level: userLevel
+                })
+            }).catch(() => {
+                // Ignore errors - this is just to sync session history
+            });
+        } catch (err) {
+            // Ignore - session history sync is optional
+        }
+
         return res.json({
             success: true,
-            data: { sessionId: newSession.id }
+            data: { 
+                sessionId: newSession.id,
+                initialMessage: initialMessage
+            }
         });
     } catch (error) {
         console.error("Session start error:", error);
@@ -963,6 +1079,33 @@ app.post("/api/conversation/message", async (req, res) => {
 
         try {
             const AI_API_BASE_URL = process.env.AI_API_URL || "http://127.0.0.1:8000/api";
+            
+            // Get user level from database
+            let userLevel = "B1"; // Default fallback
+            const userIdStr = Array.isArray(userId) ? userId[0] : userId;
+            if (userIdStr && userIdStr !== "demo") {
+                try {
+                    const userRepo = AppDataSource.getRepository(User);
+                    const user = await userRepo.findOneBy({ id: userIdStr });
+                    if (user && user.currentLevel) {
+                        userLevel = user.currentLevel;
+                    }
+                } catch (err) {
+                    console.log("⚠️ Could not fetch user level, using default B1");
+                }
+            }
+            
+            console.log("🤖 AI servisine mesaj gönderiliyor:", {
+                url: `${AI_API_BASE_URL}/chat/message`,
+                userId: userId || "demo",
+                sessionId: sessionId,
+                level: userLevel,
+                message: message.substring(0, 50) + "..."
+            });
+
+            // Timeout: 35 saniye (AI servisi 30 saniye timeout kullanıyor)
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 35000);
 
             const aiRes = await fetch(`${AI_API_BASE_URL}/chat/message`, {
                 method: "POST",
@@ -972,15 +1115,30 @@ app.post("/api/conversation/message", async (req, res) => {
                 body: JSON.stringify({
                     user_id: userId || "demo",
                     session_id: sessionId,
-                    message: message
-                })
+                    message: message,
+                    level: userLevel
+                }),
+                signal: controller.signal
             });
 
-            const aiData: any = await aiRes.json().catch(() => ({}));
+            clearTimeout(timeoutId);
+
+            console.log("📡 AI servisi yanıt durumu:", aiRes.status, aiRes.statusText);
+
+            const aiData: any = await aiRes.json().catch((err) => {
+                console.error("❌ AI servisi JSON parse hatası:", err);
+                return {};
+            });
 
             if (!aiRes.ok) {
+                console.error("❌ AI servisi hata:", aiData);
                 throw new Error(aiData.detail || aiData.error || `AI HTTP error ${aiRes.status}`);
             }
+
+            console.log("✅ AI servisi yanıtı alındı:", {
+                reply: aiData.reply?.substring(0, 50) + "...",
+                hasFeedback: !!aiData.quick_feedback
+            });
 
             replyText = aiData.reply || "";
             analysis = aiData.quick_feedback ? {
@@ -989,9 +1147,15 @@ app.post("/api/conversation/message", async (req, res) => {
                     grammar: aiData.quick_grammar_score
                 }
             } : undefined;
-        } catch (aiError) {
-            console.error("AI service error:", aiError);
-            replyText = `Söylediğini duydum: "${message}".`;
+        } catch (aiError: any) {
+            console.error("❌ AI service error:", aiError.message || aiError);
+            if (aiError.name === 'AbortError') {
+                console.error("❌ AI servisi timeout (35 saniye aşıldı)");
+                replyText = "Üzgünüm, yanıt çok uzun sürdü. Lütfen tekrar deneyin.";
+            } else {
+                console.error("❌ AI service error stack:", aiError.stack);
+                replyText = `Söylediğini duydum: "${message}".`;
+            }
         }
 
         const aiMsg = messageRepo.create({
@@ -1017,7 +1181,159 @@ app.post("/api/conversation/message", async (req, res) => {
     }
 });
 
-// 3. GEÇMİŞ MESAJLARI GETİR
+// 3. SES DOSYASINI TRANSCRIBE ET (AI servisine yönlendir)
+app.post("/api/conversation/transcribe", upload.single("audio"), async (req, res) => {
+    try {
+        const userIdRaw = req.headers["x-user-id"] || "demo";
+        const userId = Array.isArray(userIdRaw) ? userIdRaw[0] : userIdRaw;
+        const AI_API_BASE_URL = process.env.AI_API_URL || "http://127.0.0.1:8000/api";
+        
+        if (!req.file) {
+            return res.status(400).json({ success: false, error: "Audio file is required" });
+        }
+
+        // Get user level from database
+        let userLevel = "B1"; // Default fallback
+        if (userId && userId !== "demo") {
+            try {
+                const userRepo = AppDataSource.getRepository(User);
+                const user = await userRepo.findOneBy({ id: userId as string });
+                if (user && user.currentLevel) {
+                    userLevel = user.currentLevel;
+                }
+            } catch (err) {
+                console.log("⚠️ Could not fetch user level for voice, using default B1");
+            }
+        }
+
+        // FormData oluştur ve AI servisine gönder
+        const formData = new FormData();
+        formData.append("file", req.file.buffer, {
+            filename: req.file.originalname || "audio.webm",
+            contentType: req.file.mimetype || "audio/webm"
+        });
+        formData.append("user_id", userId);
+        formData.append("skip_align", "1");
+        formData.append("score_mode", "1");
+        formData.append("feedback_mode", "1");
+        formData.append("client_transcript", req.body.client_transcript || "");
+        formData.append("level", userLevel);
+        // English-only voice chat with accent
+        formData.append("language", "en");
+        formData.append("accent", req.body.accent || "us");
+
+        // AI servisine yönlendir
+        const aiRes = await fetch(`${AI_API_BASE_URL}/realtime/voice`, {
+            method: "POST",
+            body: formData as any,
+            headers: formData.getHeaders()
+        });
+
+        const aiData: any = await aiRes.json().catch(() => ({}));
+
+        if (!aiRes.ok) {
+            return res.status(aiRes.status).json({ 
+                success: false, 
+                error: aiData.detail || aiData.error || "Transcription failed" 
+            });
+        }
+
+        return res.json({
+            success: true,
+            data: {
+                text: aiData.transcript || "",
+                ai_reply: aiData.ai_reply || "",
+                analysis: aiData.pronunciation_scores ? {
+                    pronunciation: aiData.pronunciation_scores.overall_score || 0,
+                    feedback: aiData.quick_feedback || ""
+                } : undefined
+            }
+        });
+
+    } catch (error) {
+        console.error("Transcription error:", error);
+        return res.status(500).json({ success: false, error: "Transcription failed" });
+    }
+});
+
+// 4. VOICE AI ENDPOINT (AI servisine yönlendir)
+app.post("/api/conversation/voice", upload.single("file"), async (req, res) => {
+    try {
+        const userIdRaw = req.headers["x-user-id"] || req.body.user_id || "demo";
+        const userId = Array.isArray(userIdRaw) ? userIdRaw[0] : userIdRaw;
+        const AI_API_BASE_URL = process.env.AI_API_URL || "http://127.0.0.1:8000/api";
+        
+        if (!req.file) {
+            return res.status(400).json({ success: false, error: "Audio file is required" });
+        }
+
+        // Get user level from database
+        let userLevel = "B1"; // Default fallback
+        if (userId && userId !== "demo") {
+            try {
+                const userRepo = AppDataSource.getRepository(User);
+                const user = await userRepo.findOneBy({ id: userId as string });
+                if (user && user.currentLevel) {
+                    userLevel = user.currentLevel;
+                }
+            } catch (err) {
+                console.log("⚠️ Could not fetch user level for voice, using default B1");
+            }
+        }
+
+        // FormData oluştur ve AI servisine gönder
+        const formData = new FormData();
+        formData.append("file", req.file.buffer, {
+            filename: req.file.originalname || "audio.webm",
+            contentType: req.file.mimetype || "audio/webm"
+        });
+        formData.append("user_id", userId);
+        formData.append("skip_align", req.body.skip_align || "1");
+        formData.append("score_mode", req.body.score_mode || "1");
+        formData.append("feedback_mode", req.body.feedback_mode || "1");
+        formData.append("client_transcript", req.body.client_transcript || "");
+        formData.append("level", userLevel);
+        // English-only voice chat with accent
+        formData.append("language", "en");
+        formData.append("accent", req.body.accent || "us");
+
+        // AI servisine yönlendir
+        const aiRes = await fetch(`${AI_API_BASE_URL}/realtime/voice`, {
+            method: "POST",
+            body: formData as any,
+            headers: formData.getHeaders()
+        });
+
+        const aiData: any = await aiRes.json().catch(() => ({}));
+
+        if (!aiRes.ok) {
+            return res.status(aiRes.status).json({ 
+                success: false, 
+                error: aiData.detail || aiData.error || "Voice processing failed" 
+            });
+        }
+
+        return res.json({
+            success: true,
+            data: {
+                transcript: aiData.transcript || "",
+                ai_reply: aiData.ai_reply || "",
+                corrected_user: aiData.corrected_user || "",
+                quick_feedback: aiData.quick_feedback || "",
+                quick_grammar_score: aiData.quick_grammar_score || 0,
+                pronunciation_scores: aiData.pronunciation_scores || {},
+                tts_audio: aiData.tts_audio || "",
+                tts_segments: aiData.tts_segments || []
+            }
+        });
+
+    } catch (error) {
+        console.error("Voice processing error:", error);
+        return res.status(500).json({ success: false, error: "Voice processing failed" });
+    }
+});
+
+// 5. GEÇMİŞ MESAJLARI GETİR
 app.get("/api/conversation/history/:sessionId", async (req, res) => {
     try {
         const { sessionId } = req.params;
@@ -1799,8 +2115,7 @@ app.get("/api/reports/stats", async (req, res) => {
 
         app.listen(5000, () => {
             console.log("🚀 Server http://localhost:5000 adresinde çalışıyor");
+            console.log("📍 API URL: http://localhost:5000/api");
+            console.log("🏥 Health check: http://localhost:5000/api/health");
         });
-    })
-    .catch((error) => {
-        console.error("❌ Veritabanı bağlantı hatası:", error);
     });

@@ -16,7 +16,7 @@ from api.text_chat import router as text_chat_router
 
 
 APP_HOST = "127.0.0.1"
-APP_PORT = 8000
+APP_PORT = 7000
 
 
 def create_app() -> FastAPI:

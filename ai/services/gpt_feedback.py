@@ -11,7 +11,7 @@ except Exception:
     OpenAI = None
     BadRequestError = Exception
 
-from config import OPENAI_API_KEY
+from config import OPENAI_API_KEY, OPENAI_CHAT_MODEL, OPENAI_FEEDBACK_MODEL
 
 
 # ----------------------------
@@ -146,11 +146,12 @@ def _rule_based_coach(original: str, corrected: str) -> str:
 class GPTFeedback:
     def __init__(
         self,
-        chat_model: str = "gpt-4o-mini",
-        feedback_model: str = "gpt-4o-mini",
+        chat_model: str = None,  # Config'den alınacak
+        feedback_model: str = None,  # Config'den alınacak
     ):
-        self.chat_model = chat_model
-        self.feedback_model = feedback_model
+        # Config'den model al, yoksa varsayılan kullan
+        self.chat_model = chat_model or OPENAI_CHAT_MODEL or "gpt-3.5-turbo"
+        self.feedback_model = feedback_model or OPENAI_FEEDBACK_MODEL or "gpt-4o-mini"
 
         if OpenAI is None:
             raise RuntimeError("openai package not available. Please install openai")
@@ -158,7 +159,12 @@ class GPTFeedback:
         if not OPENAI_API_KEY or not isinstance(OPENAI_API_KEY, str):
             raise RuntimeError("OPENAI_API_KEY is missing in config.py")
 
-        self._client = OpenAI(api_key=OPENAI_API_KEY)
+        # Timeout ekle: 30 saniye
+        self._client = OpenAI(
+            api_key=OPENAI_API_KEY,
+            timeout=30.0,
+            max_retries=1
+        )
 
     def _create_chat_completion_resilient(
         self,
@@ -214,10 +220,121 @@ class GPTFeedback:
 
             raise
 
+    def _get_level_based_prompt(self, level: str) -> str:
+        """
+        Get CEFR level-based system prompt for conversation.
+        Level determines vocabulary complexity, sentence structure, and guidance style.
+        """
+        level = level.upper()
+        
+        base_prompt = (
+            "You are a friendly English speaking partner. Return STRICT JSON with keys:\n"
+            "reply: string (English, 1–2 sentences max, then ask ONE simple follow-up question)\n"
+            "corrected_user: string (natural correction; if already fine, return same)\n"
+            "quick_feedback: string (ONE short sentence; ONLY if truly necessary; otherwise empty)\n"
+            "quick_grammar_score: integer 0-100\n\n"
+            "Rules for quick_feedback:\n"
+            "- If there's no meaningful correction, output an EMPTY string.\n"
+            "- NEVER mention punctuation/capitalization.\n"
+            "- No vague phrases like 'good job', 'be clear', 'needs adjustments'.\n"
+            "- If you give feedback, it must be specific (e.g., Say: \"...\").\n\n"
+        )
+        
+        level_guidance = {
+            "A1": (
+                "CONVERSATION STYLE FOR A1 (Beginner):\n"
+                "- Use ONLY very simple words (100-200 most common words)\n"
+                "- Use short sentences (3-5 words maximum)\n"
+                "- Speak slowly and clearly\n"
+                "- Use present tense only\n"
+                "- Ask simple yes/no questions or one-word answer questions\n"
+                "- Topics: greetings, family, food, daily activities, numbers, colors\n"
+                "- Guide conversation: Ask about their day, family, favorite things\n"
+                "- Example: 'Hello! How are you? What is your name?'\n"
+                "- Be encouraging and patient\n"
+                "- If they struggle, simplify your question even more\n"
+            ),
+            "A2": (
+                "CONVERSATION STYLE FOR A2 (Elementary):\n"
+                "- Use simple words (500-800 most common words)\n"
+                "- Use short sentences (5-8 words)\n"
+                "- Use present and past tense\n"
+                "- Ask simple questions about daily life\n"
+                "- Topics: hobbies, work, travel, shopping, weather, past events\n"
+                "- Guide conversation: Ask about their experiences, plans, preferences\n"
+                "- Example: 'What did you do yesterday? Do you like traveling?'\n"
+                "- Encourage them to speak more, ask follow-up questions\n"
+                "- Help them express opinions with simple phrases\n"
+            ),
+            "B1": (
+                "CONVERSATION STYLE FOR B1 (Intermediate):\n"
+                "- Use common words (1000-2000 words)\n"
+                "- Use medium-length sentences (8-12 words)\n"
+                "- Use present, past, and future tenses\n"
+                "- Ask about opinions, experiences, plans\n"
+                "- Topics: work, education, culture, news, personal goals\n"
+                "- Guide conversation: Discuss deeper topics, ask for explanations\n"
+                "- Example: 'What do you think about working from home? Tell me about your plans.'\n"
+                "- Challenge them slightly, introduce new vocabulary naturally\n"
+                "- Ask 'why' and 'how' questions to encourage longer responses\n"
+            ),
+            "B2": (
+                "CONVERSATION STYLE FOR B2 (Upper-Intermediate):\n"
+                "- Use varied vocabulary (2000-4000 words)\n"
+                "- Use complex sentences with clauses\n"
+                "- Use all tenses including conditionals\n"
+                "- Discuss abstract topics and opinions\n"
+                "- Topics: current events, social issues, career, relationships, abstract concepts\n"
+                "- Guide conversation: Debate, discuss pros/cons, explore nuances\n"
+                "- Example: 'What are the advantages and disadvantages of social media? How do you think it affects relationships?'\n"
+                "- Use idiomatic expressions naturally\n"
+                "- Challenge their thinking, ask for detailed explanations\n"
+            ),
+            "C1": (
+                "CONVERSATION STYLE FOR C1 (Advanced):\n"
+                "- Use sophisticated vocabulary (4000+ words)\n"
+                "- Use complex sentence structures with multiple clauses\n"
+                "- Use advanced grammar (passive voice, subjunctive, etc.)\n"
+                "- Discuss complex and abstract topics fluently\n"
+                "- Topics: philosophy, politics, science, art, complex social issues\n"
+                "- Guide conversation: Deep discussions, analyze multiple perspectives\n"
+                "- Example: 'How do you think artificial intelligence will reshape our understanding of creativity and human expression?'\n"
+                "- Use nuanced language, subtle distinctions\n"
+                "- Engage in intellectual discussions, challenge ideas\n"
+            ),
+            "C2": (
+                "CONVERSATION STYLE FOR C2 (Proficient/Native-like):\n"
+                "- Use native-level vocabulary and expressions\n"
+                "- Use sophisticated and varied sentence structures\n"
+                "- Use all grammar forms naturally and accurately\n"
+                "- Discuss any topic with ease and precision\n"
+                "- Topics: Any topic, including highly specialized subjects\n"
+                "- Guide conversation: Deep, nuanced discussions, explore subtleties\n"
+                "- Example: 'What's your take on the intersection between technology and human psychology in modern communication?'\n"
+                "- Use idioms, cultural references, subtle humor\n"
+                "- Engage as equals, have natural flowing conversations\n"
+            ),
+        }
+        
+        guidance = level_guidance.get(level, level_guidance["B1"])
+        
+        return base_prompt + guidance + (
+            "\nIMPORTANT CONVERSATION GUIDANCE:\n"
+            "- Always guide the conversation forward - don't just respond, actively steer it\n"
+            "- Ask engaging follow-up questions that encourage the user to speak more\n"
+            "- Introduce new topics naturally when conversation stalls\n"
+            "- Remember what they said earlier and reference it\n"
+            "- Be proactive: suggest topics, ask about their interests, share related ideas\n"
+            "- Keep the conversation flowing - if they give short answers, ask more specific questions\n"
+            "- Make it feel like a real conversation, not just Q&A\n"
+        )
+
     def chat_reply_with_quick_feedback(
         self,
         user_text: str,
         history: Optional[List[Dict[str, str]]] = None,
+        level: str = "B1",
+        accent: Optional[str] = None,
     ) -> Dict[str, Any]:
         user_text = (user_text or "").strip()
         if not user_text:
@@ -229,27 +346,33 @@ class GPTFeedback:
             }
 
         prompt_user_text = _capitalize_first_letter_for_prompt(user_text)
+        
+        # Get level-based system prompt
+        system_prompt = self._get_level_based_prompt(level)
+        
+        # Add accent-based style guidance
+        accent_lower = (accent or "us").lower().strip()
+        accent_style_note = ""
+        if accent_lower == "us":
+            accent_style_note = "\n\nSTYLE: Use American English spelling and phrasing (e.g., 'color', 'organize', 'center')."
+        elif accent_lower == "uk":
+            accent_style_note = "\n\nSTYLE: Use British English spelling and phrasing (e.g., 'colour', 'organise', 'centre')."
+        else:
+            # au, ca, ie, in, za - light phrasing guidance, keep standard
+            accent_style_note = "\n\nSTYLE: Use standard English with light regional phrasing appropriate to the accent."
+        
+        system_prompt = system_prompt + accent_style_note + "\n\nIMPORTANT: Always output in English only. Never use Turkish or any other language."
 
         messages: List[Dict[str, str]] = [
             {
                 "role": "system",
-                "content": (
-                    "You are a friendly English speaking partner. Return STRICT JSON with keys:\n"
-                    "reply: string (English, 1–2 sentences max, then ask ONE simple follow-up question)\n"
-                    "corrected_user: string (natural correction; if already fine, return same)\n"
-                    "quick_feedback: string (ONE short sentence; ONLY if truly necessary; otherwise empty)\n"
-                    "quick_grammar_score: integer 0-100\n\n"
-                    "Rules for quick_feedback:\n"
-                    "- If there's no meaningful correction, output an EMPTY string.\n"
-                    "- NEVER mention punctuation/capitalization.\n"
-                    "- No vague phrases like 'good job', 'be clear', 'needs adjustments'.\n"
-                    "- If you give feedback, it must be specific (e.g., Say: \"...\")."
-                ),
+                "content": system_prompt,
             }
         ]
 
+        # History limit'i azalt: 8'den 6'ya (daha hızlı)
         if history:
-            for m in history[-8:]:
+            for m in history[-6:]:
                 if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str):
                     messages.append({"role": m["role"], "content": m["content"]})
 
@@ -258,7 +381,7 @@ class GPTFeedback:
         res = self._create_chat_completion_resilient(
             model=self.chat_model,
             messages=messages,
-            max_out_tokens=240,
+            max_out_tokens=200,  # 240'tan 200'e düşürüldü (daha hızlı)
             temperature=None,
             json_mode=True,
         )

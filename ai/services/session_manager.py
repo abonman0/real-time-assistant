@@ -6,16 +6,19 @@ import time
 from typing import Any, Dict, List, Optional
 
 from db.repository import SessionRepository
+from db.database import DatabaseConnection
 
 
 class SessionManager:
     """
     Session manager that uses MySQL database for storing conversations and messages.
-    Replaces in-memory storage with persistent database storage.
+    Falls back to in-memory storage if database is unavailable.
     """
 
     def __init__(self):
         self.repo = SessionRepository()
+        # In-memory fallback storage
+        self._in_memory_sessions: Dict[str, List[Dict[str, str]]] = {}
 
     # -------------------------
     # History (Messages)
@@ -24,6 +27,7 @@ class SessionManager:
         """
         Add a message to the conversation.
         user_id is used as conversation_id (or to find/create a conversation).
+        Always saves to in-memory first, then tries database if available.
         """
         user_id = (user_id or "").strip() or "demo"
         role = role if role in ("user", "assistant") else "user"
@@ -32,14 +36,23 @@ class SessionManager:
         if not content:
             return
 
-        try:
-            # Ensure conversation exists
-            conversation_id = self.repo._ensure_conversation_exists(user_id)
-            # Save message to database
-            self.repo.save_message(conversation_id, role, content)
-        except Exception as e:
-            print(f"[SessionManager] Error adding message: {e}")
-            # Continue silently to avoid breaking the flow
+        # Always add to in-memory storage first (guaranteed to work)
+        if user_id not in self._in_memory_sessions:
+            self._in_memory_sessions[user_id] = []
+        self._in_memory_sessions[user_id].append({"role": role, "content": content})
+        # Keep only last 50 messages in memory
+        if len(self._in_memory_sessions[user_id]) > 50:
+            self._in_memory_sessions[user_id] = self._in_memory_sessions[user_id][-50:]
+
+        # Try to save to database as well (if available, silent fail if not)
+        # Only try if we haven't confirmed database is unavailable
+        if not hasattr(DatabaseConnection, "_connection_failed") or not DatabaseConnection._connection_failed:
+            try:
+                conversation_id = self.repo._ensure_conversation_exists(user_id)
+                self.repo.save_message(conversation_id, role, content)
+            except Exception:
+                # Database not available, but in-memory already saved - that's OK
+                pass
 
     def get_history(self, user_id: str, limit: int = 10) -> List[Dict[str, str]]:
         """
@@ -48,10 +61,13 @@ class SessionManager:
         """
         user_id = (user_id or "").strip() or "demo"
         
+        # First check in-memory storage (faster and works when DB is unavailable)
+        if user_id in self._in_memory_sessions and self._in_memory_sessions[user_id]:
+            return self._in_memory_sessions[user_id][-limit:]
+        
+        # Try to get from database (if available)
         try:
-            # Ensure conversation exists (in case it doesn't exist yet)
             conversation_id = self.repo._ensure_conversation_exists(user_id)
-            # Get messages from database
             messages = self.repo.get_messages(conversation_id, limit=limit)
             
             # Format as expected: [{"role": "...", "content": "..."}]
@@ -62,10 +78,15 @@ class SessionManager:
                         "role": msg["role"],
                         "content": msg.get("content", ""),
                     })
-            return result
-        except Exception as e:
-            print(f"[SessionManager] Error getting history: {e}")
-            return []
+            # If database returned messages, return them
+            if result:
+                return result
+        except Exception:
+            # Database error, fallback already handled above
+            pass
+        
+        # No history found
+        return []
 
     def get_full_history(self, user_id: str) -> List[Dict[str, Any]]:
         """

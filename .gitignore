@@ -1,0 +1,4 @@
+# SQLite database
+server/database.sqlite
+*.sqlite
+*.sqlite-journal

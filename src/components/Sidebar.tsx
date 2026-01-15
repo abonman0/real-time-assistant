@@ -65,14 +65,17 @@ export function Sidebar({ activePage, onNavigate, language, isOpen, onClose }: S
       >
         {/* Logo and Close Button */}
         <div className="p-6 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-          <div>
+          <button
+            onClick={() => handleNavigate('home')}
+            className="text-left hover:opacity-80 transition-opacity cursor-pointer"
+          >
             <h1 className="text-[#4A6CF7] dark:text-[#6B8EF8]" style={{ fontFamily: 'Inter, sans-serif', fontWeight: 700, fontSize: '24px' }}>
               SpeakAI
             </h1>
             <p className="text-gray-500 dark:text-gray-400 text-xs mt-1" style={{ fontFamily: 'Inter, sans-serif' }}>
               {language === 'en' ? 'AI English Learning' : 'AI İngilizce Öğrenme'}
             </p>
-          </div>
+          </button>
           
           {/* Close button */}
           <button

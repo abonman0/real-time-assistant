@@ -136,7 +136,7 @@ def _run_turn_analysis_background(
                 except Exception as e:
                     scores = {"enabled": False, "reason": f"pronunciation scoring failed: {repr(e)}"}
 
-        # 4) Grammar feedback (GPT)
+        # 4) Grammar feedback (GPT) - Integrated with pronunciation scores and alignment
         turn_feedback: Dict[str, Any] = {
             "grammar_score": 0,
             "grammar_feedback": "",
@@ -147,7 +147,20 @@ def _run_turn_analysis_background(
         }
         if feedback_mode and ref_text:
             try:
-                turn_feedback = gpt.generate_turn_feedback(transcript=ref_text, scores=scores, alignment=alignment)
+                # GPT feedback uses pronunciation scores and alignment for comprehensive analysis
+                turn_feedback = gpt.generate_turn_feedback(
+                    transcript=ref_text, 
+                    scores=scores, 
+                    alignment=alignment
+                )
+                # Integrate pronunciation scores into feedback
+                if scores.get("enabled") and scores.get("pronunciation"):
+                    pron_score = scores.get("pronunciation", 0)
+                    if pron_score < 70 and not turn_feedback.get("pronunciation_tips"):
+                        turn_feedback["pronunciation_tips"] = [
+                            "Focus on clear pronunciation of each word.",
+                            "Practice speaking slowly and clearly."
+                        ]
             except Exception as e:
                 turn_feedback["grammar_feedback"] = f"Feedback failed: {repr(e)}"
 
@@ -264,10 +277,21 @@ async def process_voice(
     score_mode: int = Form(1),
     feedback_mode: int = Form(1),
     client_transcript: str = Form(""),
+    level: str = Form("B1"),  # CEFR level: A1, A2, B1, B2, C1, C2
+    accent: str = Form("us"),  # Accent: us, uk, au, ca, ie, in, za
+    language: str = Form("en"),  # Language (always "en" for voice chat)
 ):
     t0 = time.perf_counter()
 
     try:
+        # Force language to "en" for voice chat (English-only)
+        language = "en"
+        accent = safe_str(accent).lower() or "us"
+        # Validate accent
+        valid_accents = {"us", "uk", "au", "ca", "ie", "in", "za"}
+        if accent not in valid_accents:
+            accent = "us"
+        
         client_text = safe_str(client_transcript)
 
         print(">>> [/api/realtime/voice] request received")
@@ -277,6 +301,8 @@ async def process_voice(
         print("  skip_align:", bool(skip_align))
         print("  score_mode:", int(score_mode))
         print("  feedback_mode:", int(feedback_mode))
+        print("  accent:", accent)
+        print("  language:", language, "(forced to 'en')")
         if client_text:
             print("  client_transcript:", client_text)
 
@@ -298,13 +324,20 @@ async def process_voice(
                 print(f"!!! DUPLICATE request detected (within {DUPE_WINDOW_SEC}s). Returning cached response.")
                 return {**last_resp, "duplicate": True}
 
-        # 2) FAST transcript (client_transcript varsa onu kullan)
+        # 2) FAST transcript (client_transcript varsa onu kullan, yoksa Whisper ASR - English-only)
         if client_text:
             print("  [2] Whisper ASR SKIPPED (client_transcript provided)")
             text = client_text
         else:
-            print("  [2] Whisper ASR started")
-            transcription = whisper_asr.transcribe(audio_bytes, filename=file.filename or "", content_type=file.content_type or "")
+            print("  [2] Whisper ASR started (English-only)")
+            # Force English-only transcription
+            # Note: whisper_asr.transcribe doesn't accept language param directly,
+            # but the model is initialized with language="en" by default
+            transcription = whisper_asr.transcribe(
+                audio_bytes, 
+                filename=file.filename or "", 
+                content_type=file.content_type or ""
+            )
             text = safe_str(transcription.get("text"))
             print("  [2] Whisper ASR done.", f"({time.perf_counter() - t_read:.2f}s)")
 
@@ -315,10 +348,17 @@ async def process_voice(
         if text:
             session_manager.add_message(user_id, "user", text)
 
-        # 3) GPT reply + quick feedback
+        # 3) GPT reply + quick feedback (with accent)
         print("  [3] GPT reply+quick_feedback started")
+        user_level = safe_str(level) or "B1"
+        if user_level.upper() not in ["A1", "A2", "B1", "B2", "C1", "C2"]:
+            user_level = "B1"
+        else:
+            user_level = user_level.upper()
+        print(f"  [Level] {user_level}")
+        print(f"  [Accent] {accent}")
         history = session_manager.get_history(user_id, limit=12)
-        pack = gpt.chat_reply_with_quick_feedback(text, history=history)
+        pack = gpt.chat_reply_with_quick_feedback(text, history=history, level=user_level, accent=accent)
 
         ai_reply = safe_str(pack.get("reply"))
         corrected_user = safe_str(pack.get("corrected_user"))
@@ -346,9 +386,9 @@ async def process_voice(
                 pron_scores = {"enabled": False, "reason": f"pronunciation scoring failed: {repr(e)}"}
             print("  [3.5] Pronunciation scoring done")
 
-        # 4) TTS: reply always, coach only if needed
-        print("  [4] TTS started (reply + optional coach)")
-        tts_reply_segments = tts.synthesize_segments(ai_reply, max_chars=180)
+        # 4) TTS: reply always, coach only if needed (with accent)
+        print("  [4] TTS started (reply + optional coach, accent:", accent, ")")
+        tts_reply_segments = tts.synthesize_segments(ai_reply, max_chars=180, accent=accent)
 
         # Alias for older frontends:
         tts_segments = tts_reply_segments
@@ -375,7 +415,7 @@ async def process_voice(
         else:
             if corrected_user and corrected_user.strip() and corrected_user.strip() != text.strip():
                 fb_text = f'{fb_text} Say: "{corrected_user}"'
-            tts_feedback_segments = tts.synthesize_segments(fb_text, max_chars=160)
+            tts_feedback_segments = tts.synthesize_segments(fb_text, max_chars=160, accent=accent)
 
         tts_feedback_audio = _first_audio_from_segments(tts_feedback_segments)
 

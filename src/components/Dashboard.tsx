@@ -22,6 +22,14 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
   const [userName, setUserName] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("B1");
   const [selectedPurpose, setSelectedPurpose] = useState("daily");
+  const [selectedAccent, setSelectedAccent] = useState(() => {
+    try {
+      const settings = JSON.parse(window.localStorage.getItem("conversationSettings") || "{}");
+      return settings.accent?.toLowerCase() || "us";
+    } catch {
+      return "us";
+    }
+  });
   
   // Streak Bilgileri
   const [streakData, setStreakData] = useState({
@@ -114,6 +122,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
       academicDesc: "Master academic English for university and research",
       startVoiceSession: "Start Voice Session",
       startChatSession: "Start Chat Session",
+      startConversation: "Start Conversation",
       levelAndPurpose: "Level & Learning Purpose",
       selectLevel: "Select Your Level",
       selectPurpose: "Select Purpose",
@@ -144,6 +153,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
       academicDesc: "Üniversite ve araştırma için akademik İngilizce ustalaşın",
       startVoiceSession: "Sesli Oturum Başlat",
       startChatSession: "Sohbet Oturumu Başlat",
+      startConversation: "Sohbet Başlat",
       levelAndPurpose: "Seviye & Öğrenme Amacı",
       selectLevel: "Seviyenizi Seçin",
       selectPurpose: "Amaç Seçin",
@@ -477,6 +487,22 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
             </select>
           </div>
         </div>
+        
+        {/* Start Conversation Button */}
+        <div className="mt-6">
+          <button
+            onClick={() => handleStartChat(selectedPurpose)}
+            className="w-full flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-[#4A6CF7] to-[#6B8EF8] hover:from-[#3A5CE7] hover:to-[#5B7EE8] text-white rounded-lg transition-all shadow-md hover:shadow-lg transform hover:scale-[1.02]"
+            style={{
+              fontFamily: "Inter, sans-serif",
+              fontWeight: 600,
+              fontSize: "15px",
+            }}
+          >
+            <MessageSquare className="w-5 h-5" />
+            {content.startConversation || (language === "en" ? "Start Conversation" : "Sohbet Başlat")}
+          </button>
+        </div>
       </div>
 
       {/* Practice Modes - FR3 */}
@@ -529,6 +555,35 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
 
                 {/* Card Actions */}
                 <div className="p-6 space-y-3">
+                  {/* Accent Selector for Voice Session */}
+                  <div>
+                    <label className="text-white/80 text-xs mb-1.5 block" style={{ fontFamily: "Inter, sans-serif" }}>
+                      {language === "en" ? "Accent" : "Aksan"}
+                    </label>
+                    <select
+                      value={selectedAccent}
+                      onChange={(e) => {
+                        const newAccent = e.target.value.toLowerCase();
+                        setSelectedAccent(newAccent);
+                        // Save to localStorage
+                        try {
+                          const settings = JSON.parse(window.localStorage.getItem("conversationSettings") || "{}");
+                          settings.accent = newAccent;
+                          window.localStorage.setItem("conversationSettings", JSON.stringify(settings));
+                        } catch {}
+                      }}
+                      className="w-full px-3 py-2 bg-white/10 dark:bg-gray-700/50 backdrop-blur-sm text-white border border-white/20 dark:border-gray-600 rounded-lg hover:bg-white/20 dark:hover:bg-gray-700 transition-all"
+                      style={{ fontFamily: "Inter, sans-serif", fontSize: "13px" }}
+                    >
+                      <option value="us">🇺🇸 American (US)</option>
+                      <option value="uk">🇬🇧 British (UK)</option>
+                      <option value="au">🇦🇺 Australian (AU)</option>
+                      <option value="ca">🇨🇦 Canadian (CA)</option>
+                      <option value="ie">🇮🇪 Irish (IE)</option>
+                      <option value="in">🇮🇳 Indian (IN)</option>
+                      <option value="za">🇿🇦 South African (ZA)</option>
+                    </select>
+                  </div>
                   {/* FR4: Voice Session Button */}
                   <button
                     onClick={() => handleStartVoice(card.title)}

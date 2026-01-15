@@ -115,7 +115,7 @@ export function ConversationScreen({
     typeof initialSettings?.voiceSpeed === "number" ? initialSettings.voiceSpeed : 1.0
   );
   const [accent, setAccent] = useState<string>(
-    typeof initialSettings?.accent === "string" ? initialSettings.accent : "US"
+    typeof initialSettings?.accent === "string" ? initialSettings.accent.toLowerCase() : "us"
   );
   const [micSensitivity, setMicSensitivity] = useState<number>(
     typeof initialSettings?.micSensitivity === "number"
@@ -320,14 +320,15 @@ export function ConversationScreen({
           if (response.success && response.data && response.data.sessionId) {
             console.log("✅ Oturum başarıyla başlatıldı, sessionId:", response.data.sessionId);
             setCurrentSessionId(response.data.sessionId);
-            // Karşılama mesajı ekle
+            // Backend'den gelen initial message'ı kullan, yoksa fallback greeting
+            const initialMessage = response.data.initialMessage || content.greeting;
             setMessages([{
               id: "welcome",
               type: "ai",
-              text: content.greeting,
+              text: initialMessage,
               timestamp: new Date(),
             }]);
-            console.log("✅ Yeni oturum açıldı:", response.data.sessionId);
+            console.log("✅ Yeni oturum açıldı:", response.data.sessionId, "Initial message:", initialMessage);
           } else {
             // Oturum başlatılamadı, kullanıcıya hata mesajı göster
             console.error("❌ Oturum başlatılamadı. Response:", JSON.stringify(response, null, 2));
@@ -348,8 +349,8 @@ export function ConversationScreen({
           id: "error-" + Date.now(),
           type: "ai",
           text: language === "en"
-            ? `Sorry, an error occurred while starting the conversation: ${error.message || "Unknown error"}. Please check if the AI service is running on http://127.0.0.1:8000`
-            : `Üzgünüm, sohbet başlatılırken bir hata oluştu: ${error.message || "Bilinmeyen hata"}. Lütfen AI servisinin http://127.0.0.1:8000 adresinde çalıştığından emin olun.`,
+            ? `Sorry, an error occurred while starting the conversation: ${error.message || "Unknown error"}. Please check if the AI service is running on http://127.0.0.1:7000`
+            : `Üzgünüm, sohbet başlatılırken bir hata oluştu: ${error.message || "Bilinmeyen hata"}. Lütfen AI servisinin http://127.0.0.1:7000 adresinde çalıştığından emin olun.`,
           timestamp: new Date(),
         };
         setMessages([errorMessage]);
@@ -668,8 +669,8 @@ ${transcript}`;
         id: (Date.now() + 1).toString(),
         type: "ai",
         text: language === "en" 
-          ? "Sorry, I'm having trouble connecting to the AI service. Please make sure the AI server is running on http://127.0.0.1:8000"
-          : "Üzgünüm, AI servisine bağlanırken sorun yaşıyorum. Lütfen AI sunucusunun http://127.0.0.1:8000 adresinde çalıştığından emin olun.",
+          ? "Sorry, I'm having trouble connecting to the AI service. Please make sure the AI server is running on http://127.0.0.1:7000"
+          : "Üzgünüm, AI servisine bağlanırken sorun yaşıyorum. Lütfen AI sunucusunun http://127.0.0.1:7000 adresinde çalıştığından emin olun.",
         timestamp: new Date(),
       };
       setMessages((prev) => [...prev, errorMessage]);
@@ -720,7 +721,7 @@ ${transcript}`;
 
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.lang = "en-US";
+      recognition.lang = getSpeechLocale(accent);
       recognition.maxAlternatives = 1;
 
       recognition.onresult = (event: any) => {
@@ -819,8 +820,8 @@ ${transcript}`;
           setIsTranscribing(true);
 
           try {
-            // Transcribe audio using API
-            const response = await conversationAPI.transcribeAudio(audioBlob);
+            // Transcribe audio using API (with accent for English-only voice chat)
+            const response = await conversationAPI.transcribeAudio(audioBlob, accent);
 
             if (response.success && response.data) {
               const transcribedText = response.data.text;
@@ -948,8 +949,7 @@ ${transcript}`;
 
         synth.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang =
-          accent === "UK" ? "en-GB" : accent === "AU" ? "en-AU" : "en-US";
+        utterance.lang = getSpeechLocale(accent);
         utterance.rate = voiceSpeed;
         utterance.onend = () => resolve();
         utterance.onerror = () => resolve();
@@ -1018,7 +1018,7 @@ ${transcript}`;
 
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = "en-US";
+    recognition.lang = getSpeechLocale(accent);
     recognition.maxAlternatives = 1;
 
     recognition.onresult = (event: any) => {
@@ -1188,16 +1188,31 @@ ${transcript}`;
   };
 
   const handleSaveSettings = () => {
+    const newAccent = draftAccent.toLowerCase();
     setVoiceSpeed(draftVoiceSpeed);
-    setAccent(draftAccent);
+    setAccent(newAccent);
     setMicSensitivity(draftMicSensitivity);
     setNoiseReduction(draftNoiseReduction);
+    
+    // If accent changed during live mode, restart SpeechRecognition
+    if (isLiveMode && speechRecognitionRef.current) {
+      const newLocale = getSpeechLocale(newAccent);
+      if (speechRecognitionRef.current.lang !== newLocale) {
+        stopLiveRecognition();
+        setTimeout(() => {
+          if (!isLiveStoppedRef.current) {
+            startLiveRecognition();
+          }
+        }, 100);
+      }
+    }
+    
     try {
       window.localStorage.setItem(
         "conversationSettings",
         JSON.stringify({
           voiceSpeed: draftVoiceSpeed,
-          accent: draftAccent,
+          accent: newAccent,
           micSensitivity: draftMicSensitivity,
           noiseReduction: draftNoiseReduction,
         })
@@ -1230,13 +1245,64 @@ ${transcript}`;
   };
 
   const getExamples = () => {
+    // Get level-appropriate examples based on mode
+    const levelUpper = (level || "B1").toUpperCase();
+    
     switch (mode) {
       case "interview":
-        return content.interviewExamples;
+        // Interview examples by level
+        if (["A1", "A2"].includes(levelUpper)) {
+          return [
+            "Tell me about yourself",
+            "What is your name?",
+            "Where are you from?",
+          ];
+        } else if (["B1", "B2"].includes(levelUpper)) {
+          return content.interviewExamples;
+        } else {
+          // C1, C2
+          return [
+            "Walk me through your professional journey",
+            "What drives your career aspirations?",
+            "How do you handle challenging situations?",
+          ];
+        }
       case "academic":
-        return content.academicExamples;
+        // Academic examples by level
+        if (["A1", "A2"].includes(levelUpper)) {
+          return [
+            "What do you study?",
+            "Tell me about your class",
+            "What is your favorite subject?",
+          ];
+        } else if (["B1", "B2"].includes(levelUpper)) {
+          return content.academicExamples;
+        } else {
+          // C1, C2
+          return [
+            "Elaborate on your research methodology",
+            "Discuss the theoretical framework of your study",
+            "Analyze the implications of recent findings",
+          ];
+        }
       default:
-        return content.examples;
+        // Daily conversation examples by level
+        if (["A1", "A2"].includes(levelUpper)) {
+          return [
+            "How are you?",
+            "What did you do today?",
+            "Tell me about your family",
+          ];
+        } else if (["B1", "B2"].includes(levelUpper)) {
+          return content.examples;
+        } else {
+          // C1, C2
+          return [
+            "What are your thoughts on current events?",
+            "Share your perspective on this topic",
+            "How do you approach problem-solving?",
+          ];
+        }
     }
   };
 
@@ -1264,29 +1330,71 @@ ${transcript}`;
                 <Menu className="w-5 h-5 text-gray-700 dark:text-gray-300" />
               </button>
             )}
-            <div className="w-8 h-8 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full"></div>
-            <div>
-              <h2
-                className="text-gray-900 dark:text-white"
-                style={{
-                  fontFamily: "Inter, sans-serif",
-                  fontWeight: 600,
-                  fontSize: "14px",
-                }}
-              >
-                SpeakAI
-              </h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                {isLiveMode
-                  ? content.liveConversation
-                  : conversationMode === "free"
-                  ? content.freeConversation
-                  : content.guidedScenario}
-              </p>
-            </div>
+            <button
+              onClick={onBack}
+              className="flex items-center gap-3 hover:opacity-80 transition-opacity cursor-pointer"
+            >
+              <div className="w-8 h-8 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full"></div>
+              <div className="text-left">
+                <h2
+                  className="text-gray-900 dark:text-white"
+                  style={{
+                    fontFamily: "Inter, sans-serif",
+                    fontWeight: 600,
+                    fontSize: "14px",
+                  }}
+                >
+                  SpeakAI
+                </h2>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {isLiveMode
+                    ? content.liveConversation
+                    : conversationMode === "free"
+                    ? content.freeConversation
+                    : content.guidedScenario}
+                </p>
+              </div>
+            </button>
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Accent Selector - Visible in main UI */}
+            <select
+              value={accent}
+              onChange={(e) => {
+                const newAccent = e.target.value.toLowerCase();
+                setAccent(newAccent);
+                // Update localStorage
+                try {
+                  const settings = JSON.parse(window.localStorage.getItem("conversationSettings") || "{}");
+                  settings.accent = newAccent;
+                  window.localStorage.setItem("conversationSettings", JSON.stringify(settings));
+                } catch {}
+                // If accent changed during live mode, restart SpeechRecognition
+                if (isLiveMode && speechRecognitionRef.current) {
+                  const newLocale = getSpeechLocale(newAccent);
+                  if (speechRecognitionRef.current.lang !== newLocale) {
+                    stopLiveRecognition();
+                    setTimeout(() => {
+                      if (!isLiveStoppedRef.current) {
+                        startLiveRecognition();
+                      }
+                    }, 100);
+                  }
+                }
+              }}
+              className="px-3 py-1.5 text-sm bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-lg border border-gray-200 dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all"
+              style={{ fontFamily: "Inter, sans-serif", fontSize: "13px" }}
+              title={language === "en" ? "Select accent for voice chat" : "Sesli sohbet için aksan seçin"}
+            >
+              <option value="us">🇺🇸 American (US)</option>
+              <option value="uk">🇬🇧 British (UK)</option>
+              <option value="au">🇦🇺 Australian (AU)</option>
+              <option value="ca">🇨🇦 Canadian (CA)</option>
+              <option value="ie">🇮🇪 Irish (IE)</option>
+              <option value="in">🇮🇳 Indian (IN)</option>
+              <option value="za">🇿🇦 South African (ZA)</option>
+            </select>
             <button
               onClick={() => setShowAnalysis(!showAnalysis)}
               className="px-3 py-1.5 text-sm bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 transition-all"
@@ -1895,12 +2003,16 @@ ${transcript}`;
               </label>
               <select
                 value={draftAccent}
-                onChange={(e) => setDraftAccent(e.target.value)}
+                onChange={(e) => setDraftAccent(e.target.value.toLowerCase())}
                 className="w-full px-3 py-2 bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white rounded-lg border border-gray-200 dark:border-gray-600"
               >
-                <option value="US">US English</option>
-                <option value="UK">UK English</option>
-                <option value="AU">Australian English</option>
+                <option value="us">🇺🇸 American (US)</option>
+                <option value="uk">🇬🇧 British (UK)</option>
+                <option value="au">🇦🇺 Australian (AU)</option>
+                <option value="ca">🇨🇦 Canadian (CA)</option>
+                <option value="ie">🇮🇪 Irish (IE)</option>
+                <option value="in">🇮🇳 Indian (IN)</option>
+                <option value="za">🇿🇦 South African (ZA)</option>
               </select>
             </div>
 

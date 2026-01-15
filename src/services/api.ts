@@ -9,8 +9,9 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL || "http://localhost:5000/api";
 
 // AI Service URL (Python FastAPI backend)
+// NOTE: Frontend now uses backend endpoints, this is kept for reference only
 const AI_API_BASE_URL =
-  import.meta.env.VITE_AI_API_URL || "http://127.0.0.1:8000/api";
+  import.meta.env.VITE_AI_API_URL || "http://127.0.0.1:7000/api";
 
 // ============================================================================
 // Types & Interfaces
@@ -679,7 +680,7 @@ export const conversationAPI = {
   startSession: async (
     mode: string,
     level?: string
-  ): Promise<ApiResponse<{ sessionId: string }>> => {
+  ): Promise<ApiResponse<{ sessionId: string; initialMessage?: string }>> => {
     try {
       const data = await apiFetch("/conversation/start", {
         method: "POST",
@@ -729,11 +730,15 @@ export const conversationAPI = {
    * Transcribe audio to text
    */
   transcribeAudio: async (
-    audioData: Blob
+    audioData: Blob,
+    accent?: string
   ): Promise<ApiResponse<{ text: string }>> => {
     try {
       const formData = new FormData();
       formData.append("audio", audioData);
+      // Add accent and language for English-only voice chat
+      formData.append("language", "en");
+      formData.append("accent", accent || "us");
 
       const userId = getUserId();
       const headers: HeadersInit = {};

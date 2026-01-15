@@ -58,6 +58,16 @@
       <input id="userId" value="demo" />
       <label class="muted">skip_align</label>
       <input id="skipAlign" value="1" />
+      <label class="muted">accent</label>
+      <select id="accentSel" style="padding: 10px; border: 1px solid #ddd; border-radius: 12px; width: 150px;">
+        <option value="us">American (US)</option>
+        <option value="uk">British (UK)</option>
+        <option value="au">Australian (AU)</option>
+        <option value="ca">Canadian (CA)</option>
+        <option value="ie">Irish (IE)</option>
+        <option value="in">Indian (IN)</option>
+        <option value="za">South African (ZA)</option>
+      </select>
     </div>
   </div>
 
@@ -74,6 +84,7 @@
     const pill = document.getElementById("pill");
     const userIdInput = document.getElementById("userId");
     const skipAlignInput = document.getElementById("skipAlign");
+    const accentSel = document.getElementById("accentSel");
 
     function setPill(text) { pill.textContent = text; }
 
@@ -268,12 +279,25 @@
       return "";
     }
 
+    function getSpeechLocale(accentValue) {
+      const accentMap = {
+        us: "en-US",
+        uk: "en-GB",
+        au: "en-AU",
+        ca: "en-CA",
+        ie: "en-IE",
+        in: "en-IN",
+        za: "en-ZA",
+      };
+      return accentMap[accentValue.toLowerCase()] || "en-US";
+    }
+
     function initSpeechRecognition() {
       const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SR) return null;
 
       const r = new SR();
-      r.lang = "en-US";
+      r.lang = getSpeechLocale(accentSel.value || "us");
       r.interimResults = true;
       r.continuous = true;
 
@@ -427,11 +451,31 @@
 
       recognition = initSpeechRecognition();
       if (recognition) {
+        // Update locale if accent changed
+        recognition.lang = getSpeechLocale(accentSel.value || "us");
         try { recognition.start(); } catch (_) {}
       } else {
         updateMsg(liveUserDiv, "(Live captions unsupported. Recording...)");
       }
     }
+
+    // Restart SpeechRecognition if accent changes during recording
+    accentSel.addEventListener("change", () => {
+      if (isRunning && recognition) {
+        try {
+          recognition.stop();
+          recognition = null;
+          setTimeout(() => {
+            if (isRunning) {
+              recognition = initSpeechRecognition();
+              if (recognition) {
+                try { recognition.start(); } catch (_) {}
+              }
+            }
+          }, 100);
+        } catch (_) {}
+      }
+    });
 
     async function stopAll(reason="Stopping...") {
       if (isStopping) return;
@@ -480,6 +524,10 @@
 
             // ✅ latency cut + ✅ punctuation normalized
             fd.append("client_transcript", clientTranscriptToSend);
+
+            // ✅ English-only voice chat with accent
+            fd.append("language", "en");
+            fd.append("accent", accentSel.value || "us");
 
             fd.append("score_mode", "1");
             fd.append("feedback_mode", "1");

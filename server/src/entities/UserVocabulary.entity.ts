@@ -40,15 +40,15 @@ export class UserVocabulary {
     category!: string; // Category (Business, Daily Life, Academic, etc.)
 
     @Column({
-        type: "enum",
-        enum: ["A1", "A2", "B1", "B2", "C1", "C2"],
+        type: "varchar",
+        length: 10,
         default: "B1"
     })
     difficulty!: CEFRLevel;
 
     @Column({
-        type: "enum",
-        enum: VocabularyStatus,
+        type: "varchar",
+        length: 20,
         default: VocabularyStatus.NEW
     })
     status!: VocabularyStatus;

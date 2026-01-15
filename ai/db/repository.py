@@ -25,6 +25,10 @@ class SessionRepository:
         Returns the conversation ID (uses user_id as conversation ID if it's a valid UUID,
         otherwise creates/finds an active conversation for the user).
         """
+        # Skip database calls if we know it's unavailable
+        if hasattr(DatabaseConnection, "_connection_failed") and DatabaseConnection._connection_failed:
+            return user_id
+        
         try:
             # Check if user_id is a valid UUID format
             try:
@@ -56,8 +60,7 @@ class SessionRepository:
             
             return conversation_id
         except Exception as e:
-            print(f"[DB] Error ensuring conversation exists: {e}")
-            # Fallback: use user_id as conversation_id
+            # Silent fail - database not available
             return user_id
 
     def _get_or_create_conversation(self, user_id: str, mode: str = "free", level: Optional[str] = None) -> str:
@@ -115,6 +118,10 @@ class SessionRepository:
         Save a message to the database.
         Returns the message ID.
         """
+        # Skip database calls if we know it's unavailable
+        if hasattr(DatabaseConnection, "_connection_failed") and DatabaseConnection._connection_failed:
+            return str(uuid.uuid4())
+        
         try:
             message_id = str(uuid.uuid4())
             with self.db.get_cursor() as cursor:
@@ -131,9 +138,8 @@ class SessionRepository:
                     (message_id, conversation_id, role, content, feedback, grammar_score, pronunciation_score, fluency_score)
                 )
             return message_id
-        except Exception as e:
-            print(f"[DB] Error saving message: {e}")
-            # Don't raise, just return a UUID
+        except Exception:
+            # Silent fail - database not available
             return str(uuid.uuid4())
 
     def get_messages(self, conversation_id: str, limit: int = 60) -> List[Dict[str, Any]]:

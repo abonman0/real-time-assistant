@@ -29,6 +29,18 @@ def _clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, x))
 
 
+# Accent to voice mapping (best-effort)
+ACCENT_VOICE_MAP: Dict[str, str] = {
+    "us": "alloy",   # American
+    "uk": "nova",    # British
+    "au": "shimmer", # Australian
+    "ca": "coral",   # Canadian
+    "ie": "sage",    # Irish
+    "in": "ash",     # Indian
+    "za": "onyx",    # South African
+}
+
+
 class OpenAITTS:
     """OpenAI Text-to-Speech wrapper."""
 
@@ -75,9 +87,12 @@ class OpenAITTS:
     def _dummy(self, reason: str) -> Dict[str, Any]:
         return {"enabled": False, "reason": reason, "mime": self.mime, "audio_base64": None}
 
-    def _synthesize_bytes(self, text: str) -> bytes:
+    def _synthesize_bytes(self, text: str, voice: Optional[str] = None) -> bytes:
         if self._client is None:
             raise RuntimeError("OpenAI client not initialized")
+
+        # Use provided voice or fallback to instance voice
+        voice_to_use = (voice or self.voice).strip()
 
         speech = self._client.audio.speech
 
@@ -88,7 +103,7 @@ class OpenAITTS:
             try:
                 with speech.with_streaming_response.create(
                     model=self.model,
-                    voice=self.voice,
+                    voice=voice_to_use,
                     input=text,
                     response_format=self.response_format,
                     speed=self.speed,  # ✅
@@ -105,7 +120,7 @@ class OpenAITTS:
         # Fallback path
         resp = speech.create(
             model=self.model,
-            voice=self.voice,
+            voice=voice_to_use,
             input=text,
             response_format=self.response_format,
             speed=self.speed,  # ✅
@@ -116,15 +131,23 @@ class OpenAITTS:
             return resp.content
         return bytes(resp)
 
-    def synthesize(self, text: str) -> Dict[str, Any]:
+    def synthesize(self, text: str, accent: Optional[str] = None) -> Dict[str, Any]:
         text = _safe_str(text)
         if not self.enabled:
             return self._dummy(self.reason or "tts_disabled")
         if not text:
             return self._dummy("empty_text")
 
+        # Map accent to voice (best-effort)
+        voice_to_use = self.voice
+        if accent:
+            accent_lower = accent.lower().strip()
+            mapped_voice = ACCENT_VOICE_MAP.get(accent_lower)
+            if mapped_voice:
+                voice_to_use = mapped_voice
+
         try:
-            audio_bytes = self._synthesize_bytes(text)
+            audio_bytes = self._synthesize_bytes(text, voice=voice_to_use)
             if not audio_bytes:
                 return self._dummy("empty_audio")
             return {
@@ -134,9 +157,22 @@ class OpenAITTS:
                 "audio_base64": base64.b64encode(audio_bytes).decode("utf-8"),
             }
         except Exception as e:
+            # Fallback to default voice if accent voice fails
+            if voice_to_use != self.voice:
+                try:
+                    audio_bytes = self._synthesize_bytes(text, voice=self.voice)
+                    if audio_bytes:
+                        return {
+                            "enabled": True,
+                            "reason": None,
+                            "mime": self.mime,
+                            "audio_base64": base64.b64encode(audio_bytes).decode("utf-8"),
+                        }
+                except Exception:
+                    pass
             return self._dummy(f"tts_failed: {repr(e)}")
 
-    def synthesize_segments(self, text: str, max_chars: int = 180) -> Dict[str, Any]:
+    def synthesize_segments(self, text: str, max_chars: int = 180, accent: Optional[str] = None) -> Dict[str, Any]:
         text = _safe_str(text)
         if not self.enabled:
             return {"enabled": False, "reason": self.reason or "tts_disabled", "mime": self.mime, "segments": []}
@@ -160,7 +196,7 @@ class OpenAITTS:
         segments: List[Dict[str, Any]] = []
         last_error = ""
         for p in parts:
-            r = self.synthesize(p)
+            r = self.synthesize(p, accent=accent)
             if r.get("enabled") and r.get("audio_base64"):
                 segments.append({"text": p, "audio_base64": r["audio_base64"]})
             else:
