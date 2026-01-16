@@ -31,14 +31,30 @@ interface Word {
   learnedDate: string;
 }
 
+interface QuizQuestion {
+  word: Word;
+  options: string[];
+  answer: string;
+}
+
 export function Vocabulary({ language }: VocabularyProps) {
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [showAddModal, setShowAddModal] = useState(false);
+  const [isSeeding, setIsSeeding] = useState(false);
+  const [seedingIds, setSeedingIds] = useState<number[]>([]);
   
   // Backend'den gelecek kelimeler için boş state
   const [words, setWords] = useState<Word[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [showFlashcards, setShowFlashcards] = useState(false);
+  const [flashcards, setFlashcards] = useState<Word[]>([]);
+  const [flashcardIndex, setFlashcardIndex] = useState(0);
+  const [flashcardShowAnswer, setFlashcardShowAnswer] = useState(false);
+  const [showQuiz, setShowQuiz] = useState(false);
+  const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizAnswer, setQuizAnswer] = useState<string | null>(null);
 
   const [newWord, setNewWord] = useState({
     word: "",
@@ -85,6 +101,11 @@ export function Vocabulary({ language }: VocabularyProps) {
       exportList: "Export List",
       recentlyAdded: "Recently Added",
       myFavorites: "My Favorites",
+      starterPack: "Starter Pack",
+      starterPackDesc: "Quick add a ready-made set to start practicing.",
+      addToList: "Add to List",
+      addAll: "Add All",
+      noResults: "No words match your search.",
     },
     tr: {
       title: "Kelime Deposu",
@@ -120,6 +141,11 @@ export function Vocabulary({ language }: VocabularyProps) {
       exportList: "Listeyi Dışa Aktar",
       recentlyAdded: "Son Eklenenler",
       myFavorites: "Favorilerim",
+      starterPack: "Hizli Baslangic",
+      starterPackDesc: "Hazir setten ekleyerek hemen calismaya basla.",
+      addToList: "Listeye Ekle",
+      addAll: "Hepsini Ekle",
+      noResults: "Aramaya uygun kelime yok.",
     },
   };
 
@@ -160,24 +186,533 @@ export function Vocabulary({ language }: VocabularyProps) {
   };
   // ------------------------------------
 
-  const categoryOptions = [
-    { value: "all", label: content.allCategories },
-    { value: "Business", label: content.business },
-    { value: "Daily Life", label: content.daily },
-    { value: "Academic", label: content.academic },
-    { value: "Technology", label: content.technology },
-    { value: "Travel", label: content.travel },
+  const starterWords: Word[] = [
+    {
+      id: 1,
+      word: "negotiate",
+      translation: language === "en" ? "pazarlik yapmak" : "pazarlik yapmak",
+      pronunciation: "/neh-goh-shee-ayt/",
+      definition: "To discuss in order to reach an agreement.",
+      example: "We need to negotiate the contract terms.",
+      category: "Business",
+      difficulty: "B2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 2,
+      word: "schedule",
+      translation: language === "en" ? "program" : "program",
+      pronunciation: "/sked-jool/",
+      definition: "A plan for carrying out a process or procedure.",
+      example: "The team reviewed the project schedule.",
+      category: "Daily Life",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 3,
+      word: "optimize",
+      translation: language === "en" ? "optimize etmek" : "optimize etmek",
+      pronunciation: "/op-tuh-maiz/",
+      definition: "To make as effective as possible.",
+      example: "We will optimize the database queries.",
+      category: "Technology",
+      difficulty: "C1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 4,
+      word: "reliable",
+      translation: language === "en" ? "guvenilir" : "guvenilir",
+      pronunciation: "/ri-lai-uh-buhl/",
+      definition: "Consistently good in quality or performance.",
+      example: "She is a reliable teammate.",
+      category: "Daily Life",
+      difficulty: "A2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 5,
+      word: "hypothesis",
+      translation: language === "en" ? "varsayim" : "varsayim",
+      pronunciation: "/hai-poth-uh-sis/",
+      definition: "A proposed explanation based on limited evidence.",
+      example: "The hypothesis was tested in the lab.",
+      category: "Academic",
+      difficulty: "C1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 6,
+      word: "itinerary",
+      translation: language === "en" ? "gezi programi" : "gezi programi",
+      pronunciation: "/ai-tin-uh-rer-ee/",
+      definition: "A planned route or journey.",
+      example: "Our itinerary includes three cities.",
+      category: "Travel",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 7,
+      word: "budget",
+      translation: language === "en" ? "butce" : "butce",
+      pronunciation: "/buh-jet/",
+      definition: "An estimate of income and expenses.",
+      example: "We need to stay within the budget.",
+      category: "Business",
+      difficulty: "A2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 8,
+      word: "stakeholder",
+      translation: language === "en" ? "paydas" : "paydas",
+      pronunciation: "/stake-hohl-der/",
+      definition: "A person with an interest in a project or business.",
+      example: "Key stakeholders approved the plan.",
+      category: "Business",
+      difficulty: "C1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 9,
+      word: "deadline",
+      translation: language === "en" ? "son tarih" : "son tarih",
+      pronunciation: "/ded-line/",
+      definition: "The latest time to finish something.",
+      example: "The deadline is next Friday.",
+      category: "Business",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 10,
+      word: "brainstorm",
+      translation: language === "en" ? "beyin firtinasi" : "beyin firtinasi",
+      pronunciation: "/brain-storm/",
+      definition: "To generate ideas quickly as a group.",
+      example: "We brainstormed new campaign ideas.",
+      category: "Business",
+      difficulty: "B2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 11,
+      word: "contribute",
+      translation: language === "en" ? "katki yapmak" : "katki yapmak",
+      pronunciation: "/kuhn-trib-yoot/",
+      definition: "To give or add something to a larger whole.",
+      example: "Everyone should contribute to the discussion.",
+      category: "Academic",
+      difficulty: "B2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 12,
+      word: "illustrate",
+      translation: language === "en" ? "orneklemek" : "orneklemek",
+      pronunciation: "/il-uh-streyt/",
+      definition: "To make something clear by using examples.",
+      example: "Graphs illustrate the trend.",
+      category: "Academic",
+      difficulty: "B2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 13,
+      word: "summarize",
+      translation: language === "en" ? "ozetlemek" : "ozetlemek",
+      pronunciation: "/suhm-uh-raiz/",
+      definition: "To give a brief statement of the main points.",
+      example: "Please summarize the article.",
+      category: "Academic",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 14,
+      word: "cautious",
+      translation: language === "en" ? "dikkatli" : "dikkatli",
+      pronunciation: "/kaw-shus/",
+      definition: "Careful to avoid danger or mistakes.",
+      example: "She was cautious about the offer.",
+      category: "Daily Life",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 15,
+      word: "reimburse",
+      translation: language === "en" ? "geri odemek" : "geri odemek",
+      pronunciation: "/ree-im-burs/",
+      definition: "To repay money spent or lost.",
+      example: "The company will reimburse travel costs.",
+      category: "Business",
+      difficulty: "C1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 16,
+      word: "commute",
+      translation: language === "en" ? "ise gidip gelmek" : "ise gidip gelmek",
+      pronunciation: "/kuh-myoot/",
+      definition: "To travel regularly to and from work or school.",
+      example: "He commutes by train every day.",
+      category: "Daily Life",
+      difficulty: "A2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 17,
+      word: "recommendation",
+      translation: language === "en" ? "tavsiye" : "tavsiye",
+      pronunciation: "/rek-uh-men-dey-shun/",
+      definition: "A suggestion that something is good or suitable.",
+      example: "She wrote a recommendation letter.",
+      category: "Academic",
+      difficulty: "B2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 18,
+      word: "efficient",
+      translation: language === "en" ? "verimli" : "verimli",
+      pronunciation: "/ih-fish-uhnt/",
+      definition: "Working in a well-organized way.",
+      example: "The new process is more efficient.",
+      category: "Technology",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 19,
+      word: "backup",
+      translation: language === "en" ? "yedekleme" : "yedekleme",
+      pronunciation: "/bak-up/",
+      definition: "A copy of data used if the original is lost.",
+      example: "Remember to create a backup.",
+      category: "Technology",
+      difficulty: "A2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 20,
+      word: "retrieve",
+      translation: language === "en" ? "geri getirmek" : "geri getirmek",
+      pronunciation: "/ri-treev/",
+      definition: "To get something back.",
+      example: "We can retrieve the file later.",
+      category: "Technology",
+      difficulty: "B2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 21,
+      word: "destination",
+      translation: language === "en" ? "varis noktasi" : "varis noktasi",
+      pronunciation: "/des-ti-ney-shun/",
+      definition: "The place to which someone is going.",
+      example: "Istanbul is our final destination.",
+      category: "Travel",
+      difficulty: "A2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 22,
+      word: "accommodation",
+      translation: language === "en" ? "konaklama" : "konaklama",
+      pronunciation: "/uh-kom-uh-dey-shun/",
+      definition: "A place to stay, such as a hotel.",
+      example: "We booked accommodation near the beach.",
+      category: "Travel",
+      difficulty: "B2",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 23,
+      word: "resilient",
+      translation: language === "en" ? "dayanikli" : "dayanikli",
+      pronunciation: "/ri-zil-yent/",
+      definition: "Able to recover quickly from difficulties.",
+      example: "The team stayed resilient after the setback.",
+      category: "Daily Life",
+      difficulty: "C1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 24,
+      word: "clarify",
+      translation: language === "en" ? "acikliga kavusturmak" : "acikliga kavusturmak",
+      pronunciation: "/klar-uh-fai/",
+      definition: "To make something clear or easier to understand.",
+      example: "Can you clarify your point?",
+      category: "Business",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
+    {
+      id: 25,
+      word: "analyze",
+      translation: language === "en" ? "analiz etmek" : "analiz etmek",
+      pronunciation: "/an-uh-laiz/",
+      definition: "To examine something in detail.",
+      example: "We need to analyze the results.",
+      category: "Academic",
+      difficulty: "B1",
+      isFavorite: false,
+      status: "new",
+      learnedDate: new Date().toISOString(),
+    },
   ];
+
+  const handleQuickAddWord = async (word: Word) => {
+    if (isSeeding) return;
+    const alreadyExists = words.some(
+      (existing) => existing.word.toLowerCase() === word.word.toLowerCase()
+    );
+    if (alreadyExists) return;
+
+    try {
+      setSeedingIds((prev) => [...prev, word.id]);
+      await vocabularyAPI.addWord({
+        english: word.word,
+        turkish: word.translation,
+        pronunciation: word.pronunciation,
+        definition: word.definition,
+        example_sentence: word.example,
+        category: word.category,
+        difficulty: word.difficulty,
+      });
+      await fetchWords();
+    } catch (error) {
+      console.error("Failed to seed word:", error);
+    } finally {
+      setSeedingIds((prev) => prev.filter((id) => id !== word.id));
+    }
+  };
+
+  const handleQuickAddAll = async () => {
+    if (isSeeding) return;
+    setIsSeeding(true);
+    try {
+      for (const word of starterWords) {
+        const alreadyExists = words.some(
+          (existing) => existing.word.toLowerCase() === word.word.toLowerCase()
+        );
+        if (alreadyExists) continue;
+        await vocabularyAPI.addWord({
+          english: word.word,
+          turkish: word.translation,
+          pronunciation: word.pronunciation,
+          definition: word.definition,
+          example_sentence: word.example,
+          category: word.category,
+          difficulty: word.difficulty,
+        });
+      }
+      await fetchWords();
+    } catch (error) {
+      console.error("Failed to seed starter pack:", error);
+    } finally {
+      setIsSeeding(false);
+      setSeedingIds([]);
+    }
+  };
+
+  const exportWords = () => {
+    if (words.length === 0) return;
+    (async () => {
+      try {
+        const mod: any = await import("jspdf");
+        const JsPDF = mod?.jsPDF;
+        if (!JsPDF) throw new Error("Missing jsPDF export");
+
+        const doc = new JsPDF({ unit: "pt", format: "a4" });
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const margin = 40;
+        let y = 50;
+
+        doc.setFontSize(16);
+        doc.text(language === "en" ? "Vocabulary List" : "Kelime Listesi", margin, y);
+        y += 18;
+        doc.setFontSize(10);
+        doc.text(
+          `${language === "en" ? "Date" : "Tarih"}: ${new Date().toLocaleDateString()}`,
+          margin,
+          y
+        );
+        y += 18;
+
+        doc.setFontSize(12);
+        const maxWidth = pageWidth - margin * 2;
+
+        const rows = [...words].slice().reverse();
+        for (const w of rows) {
+          const line = `${w.word}${w.translation ? ` — ${w.translation}` : ""}`;
+          const lines = doc.splitTextToSize(line, maxWidth);
+
+          if (y + lines.length * 14 > 780) {
+            doc.addPage();
+            y = 50;
+          }
+
+          doc.text(lines, margin, y);
+          y += lines.length * 14;
+
+          const meta: string[] = [];
+          if (w.category) meta.push(String(w.category));
+          if (w.difficulty) meta.push(String(w.difficulty));
+          if (w.definition) meta.push(String(w.definition));
+          if (w.example) meta.push(String(w.example));
+
+          if (meta.length) {
+            doc.setFontSize(10);
+            const metaText = meta.join(" | ");
+            const metaLines = doc.splitTextToSize(metaText, maxWidth);
+            if (y + metaLines.length * 12 > 780) {
+              doc.addPage();
+              y = 50;
+            }
+            doc.text(metaLines, margin, y);
+            y += metaLines.length * 12;
+            doc.setFontSize(12);
+          }
+
+          y += 8;
+        }
+
+        doc.save(`vocabulary-${new Date().toISOString().split("T")[0]}.pdf`);
+      } catch {
+        window.alert(
+          language === "en"
+            ? "PDF export requires jsPDF. Please install it (npm i jspdf) and restart the dev server."
+            : "PDF dışa aktarma için jsPDF gerekiyor. Lütfen kur (npm i jspdf) ve dev server'ı yeniden başlat."
+        );
+      }
+    })();
+  };
 
   const filteredWords = words.filter((word) => {
     const matchesSearch =
       word.word.toLowerCase().includes(searchQuery.toLowerCase()) ||
       word.translation.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory =
-      selectedCategory === "all" ||
-      word.category === selectedCategory;
-    return matchesSearch && matchesCategory;
+    return matchesSearch;
   });
+
+  const shuffleList = <T,>(list: T[]) => {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const startFlashcards = (list: Word[]) => {
+    if (list.length === 0) {
+      alert(
+        language === "en"
+          ? "Add a few words before starting flashcards."
+          : "Flashcard icin once kelime ekleyin."
+      );
+      return;
+    }
+    setFlashcards(shuffleList(list));
+    setFlashcardIndex(0);
+    setFlashcardShowAnswer(false);
+    setShowFlashcards(true);
+  };
+
+  const buildQuizQuestions = (list: Word[]) => {
+    const shuffled = shuffleList(list);
+    return shuffled.map((word) => {
+      const distractors = shuffleList(
+        list
+          .filter((candidate) => candidate.id !== word.id)
+          .map((candidate) => candidate.translation)
+      ).slice(0, 3);
+      const options = shuffleList([word.translation, ...distractors]);
+      return {
+        word,
+        options,
+        answer: word.translation,
+      };
+    });
+  };
+
+  const startQuiz = (list: Word[]) => {
+    if (list.length < 2) {
+      alert(
+        language === "en"
+          ? "Add at least 2 words to take a quiz."
+          : "Quiz icin en az 2 kelime ekleyin."
+      );
+      return;
+    }
+    setQuizQuestions(buildQuizQuestions(list));
+    setQuizIndex(0);
+    setQuizScore(0);
+    setQuizAnswer(null);
+    setShowQuiz(true);
+  };
+
+  const handleQuizAnswer = (answer: string) => {
+    if (quizAnswer !== null) return;
+    setQuizAnswer(answer);
+    const currentQuestion = quizQuestions[quizIndex];
+    if (currentQuestion && answer === currentQuestion.answer) {
+      setQuizScore((prev) => prev + 1);
+    }
+  };
 
   // --- KELİME FAVORİLEME ---
   const toggleFavorite = async (id: number) => {
@@ -293,62 +828,11 @@ export function Vocabulary({ language }: VocabularyProps) {
         </button>
       </div>
 
-      {/* Stats Cards (DİNAMİK) */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        {/* Total Words */}
-        <div className="bg-gradient-to-br from-blue-50 to-cyan-50 dark:from-blue-900/20 dark:to-cyan-900/20 border border-blue-200 dark:border-blue-800 rounded-xl p-6">
-          <BookOpen className="w-8 h-8 text-blue-600 dark:text-blue-400 mb-3" />
-          <div className="text-3xl font-bold text-blue-900 dark:text-blue-100 mb-1">
-            {words.length}
-          </div>
-          <div className="text-sm text-blue-700 dark:text-blue-300">
-            {content.totalWords}
-          </div>
-        </div>
-
-        {/* Mastered */}
-        <div className="bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 border border-green-200 dark:border-green-800 rounded-xl p-6">
-          <Check className="w-8 h-8 text-green-600 dark:text-green-400 mb-3" />
-          <div className="text-3xl font-bold text-green-900 dark:text-green-100 mb-1">
-            {words.filter(w => w.status === 'mastered').length}
-          </div>
-          <div className="text-sm text-green-700 dark:text-green-300">
-            {content.mastered}
-          </div>
-        </div>
-
-        {/* Learning */}
-        <div className="bg-gradient-to-br from-orange-50 to-yellow-50 dark:from-orange-900/20 dark:to-yellow-900/20 border border-orange-200 dark:border-orange-800 rounded-xl p-6">
-          <Edit className="w-8 h-8 text-orange-600 dark:text-orange-400 mb-3" />
-          <div className="text-3xl font-bold text-orange-900 dark:text-orange-100 mb-1">
-            {words.filter(w => w.status === 'learning').length}
-          </div>
-          <div className="text-sm text-orange-700 dark:text-orange-300">
-            {content.learning}
-          </div>
-        </div>
-
-        {/* Favorites */}
-        <div className="bg-gradient-to-br from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20 border border-purple-200 dark:border-purple-800 rounded-xl p-6">
-          <Star className="w-8 h-8 text-purple-600 dark:text-purple-400 mb-3" />
-          <div className="text-3xl font-bold text-purple-900 dark:text-purple-100 mb-1">
-            {words.filter((w) => w.isFavorite).length}
-          </div>
-          <div className="text-sm text-purple-700 dark:text-purple-300">
-            {content.myFavorites}
-          </div>
-        </div>
-      </div>
-
-      {/* Action Buttons */}
       <div className="flex gap-3">
-        <button className="px-4 py-2 bg-gradient-to-r from-[#4A6CF7] to-purple-600 hover:from-[#3A5CE7] hover:to-purple-700 text-white rounded-lg transition-all shadow-lg">
-          {content.practiceFlashcards}
-        </button>
-        <button className="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all">
-          {content.takeQuiz}
-        </button>
-        <button className="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all">
+        <button
+          onClick={exportWords}
+          className="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all"
+        >
           {content.exportList}
         </button>
       </div>
@@ -366,18 +850,6 @@ export function Vocabulary({ language }: VocabularyProps) {
             style={{ fontFamily: "Inter, sans-serif" }}
           />
         </div>
-        <select
-          value={selectedCategory}
-          onChange={(e) => setSelectedCategory(e.target.value)}
-          className="px-4 py-3 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-[#4A6CF7]"
-          style={{ fontFamily: "Inter, sans-serif" }}
-        >
-          {categoryOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
       </div>
 
       {/* Words List */}
@@ -630,6 +1102,210 @@ export function Vocabulary({ language }: VocabularyProps) {
                 {content.save}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Flashcards Modal */}
+      {showFlashcards && (
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+          onClick={() => setShowFlashcards(false)}
+        >
+          <div
+            className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl max-w-md w-full p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-gray-900 dark:text-white font-semibold text-xl">
+                {content.practiceFlashcards}
+              </h3>
+              <button
+                onClick={() => setShowFlashcards(false)}
+                className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            {flashcards.length > 0 && (
+              <div className="space-y-4">
+                <div className="text-sm text-gray-500 dark:text-gray-400">
+                  {flashcardIndex + 1} / {flashcards.length}
+                </div>
+                <button
+                  onClick={() => setFlashcardShowAnswer((prev) => !prev)}
+                  className="w-full max-w-sm mx-auto min-h-[360px] rounded-2xl border border-gray-200 dark:border-gray-700 bg-gradient-to-br from-white to-gray-50 dark:from-gray-900 dark:to-gray-800 p-10 text-center shadow-sm hover:shadow-md transition-all flex flex-col justify-center"
+                >
+                  <div className="text-xs uppercase tracking-widest text-gray-400 mb-3">
+                    {flashcardShowAnswer
+                      ? language === "en"
+                        ? "Translation"
+                        : "Anlam"
+                      : language === "en"
+                      ? "Word"
+                      : "Kelime"}
+                  </div>
+                  <div className="text-2xl font-semibold text-gray-900 dark:text-white">
+                    {flashcardShowAnswer
+                      ? flashcards[flashcardIndex].translation
+                      : flashcards[flashcardIndex].word}
+                  </div>
+                  <div className="mt-4 text-xs text-gray-500">
+                    {language === "en"
+                      ? "Click to flip"
+                      : "Cevirmek icin tiklayin"}
+                  </div>
+                </button>
+                <div className="flex items-center justify-between">
+                  <button
+                    onClick={() => {
+                      setFlashcardIndex(
+                        (prev) =>
+                          (prev - 1 + flashcards.length) % flashcards.length
+                      );
+                      setFlashcardShowAnswer(false);
+                    }}
+                    className="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all"
+                  >
+                    {language === "en" ? "Prev" : "Geri"}
+                  </button>
+                  <button
+                    onClick={() => setFlashcardShowAnswer((prev) => !prev)}
+                    className="px-4 py-2 bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-300 dark:hover:bg-gray-600 transition-all"
+                  >
+                    {flashcardShowAnswer
+                      ? language === "en"
+                        ? "Show Word"
+                        : "Kelimeyi Goster"
+                      : language === "en"
+                      ? "Show Translation"
+                      : "Anlami Goster"}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setFlashcardIndex(
+                        (prev) => (prev + 1) % flashcards.length
+                      );
+                      setFlashcardShowAnswer(false);
+                    }}
+                    className="px-4 py-2 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg transition-all"
+                  >
+                    {language === "en" ? "Next" : "Ileri"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Quiz Modal */}
+      {showQuiz && (
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+          onClick={() => setShowQuiz(false)}
+        >
+          <div
+            className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl max-w-xl w-full p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-gray-900 dark:text-white font-semibold text-xl">
+                {content.takeQuiz}
+              </h3>
+              <button
+                onClick={() => setShowQuiz(false)}
+                className="p-2 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                <X className="w-5 h-5 text-gray-500" />
+              </button>
+            </div>
+
+            {quizQuestions.length === 0 ? (
+              <div className="text-center py-10 text-gray-500">
+                {language === "en"
+                  ? "No quiz questions available."
+                  : "Quiz sorusu hazir degil."}
+              </div>
+            ) : quizIndex >= quizQuestions.length ? (
+              <div className="text-center space-y-4 py-6">
+                <div className="text-3xl font-semibold text-gray-900 dark:text-white">
+                  {quizScore} / {quizQuestions.length}
+                </div>
+                <div className="text-gray-600 dark:text-gray-300">
+                  {language === "en"
+                    ? "Quiz complete!"
+                    : "Quiz tamamlandi!"}
+                </div>
+                <div className="flex items-center justify-center gap-3">
+                  <button
+                    onClick={() => startQuiz(filteredWords)}
+                    className="px-4 py-2 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg transition-all"
+                  >
+                    {language === "en" ? "Retry" : "Tekrar"}
+                  </button>
+                  <button
+                    onClick={() => setShowQuiz(false)}
+                    className="px-4 py-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700 transition-all"
+                  >
+                    {language === "en" ? "Close" : "Kapat"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="text-sm text-gray-500 dark:text-gray-400">
+                  {quizIndex + 1} / {quizQuestions.length}
+                </div>
+                <div className="text-lg font-semibold text-gray-900 dark:text-white">
+                  {language === "en"
+                    ? `What is the translation of "${quizQuestions[quizIndex].word.word}"?`
+                    : `"${quizQuestions[quizIndex].word.word}" kelimesinin anlami nedir?`}
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {quizQuestions[quizIndex].options.map((option) => {
+                    const isSelected = quizAnswer === option;
+                    const isCorrect =
+                      quizAnswer !== null &&
+                      option === quizQuestions[quizIndex].answer;
+                    const isWrong =
+                      quizAnswer !== null &&
+                      isSelected &&
+                      option !== quizQuestions[quizIndex].answer;
+                    return (
+                      <button
+                        key={option}
+                        onClick={() => handleQuizAnswer(option)}
+                        className={`px-4 py-3 rounded-lg border transition-all text-left ${
+                          isCorrect
+                            ? "border-green-500 bg-green-50 text-green-700 dark:bg-green-900/20 dark:text-green-300"
+                            : isWrong
+                            ? "border-red-500 bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"
+                            : "border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200"
+                        }`}
+                      >
+                        {option}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="text-sm text-gray-500 dark:text-gray-400">
+                    {language === "en" ? "Score" : "Skor"}: {quizScore}
+                  </div>
+                  <button
+                    onClick={() => {
+                      setQuizIndex((prev) => prev + 1);
+                      setQuizAnswer(null);
+                    }}
+                    disabled={quizAnswer === null}
+                    className="px-4 py-2 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {language === "en" ? "Next" : "Ileri"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

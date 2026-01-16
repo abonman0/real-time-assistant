@@ -11,6 +11,7 @@ export function DashboardPage({ language }: DashboardPageProps) {
     active: boolean;
     mode: 'daily' | 'interview' | 'academic';
     level: string;
+    accent: 'US' | 'UK';
   } | null>(null);
 
   useEffect(() => {
@@ -22,9 +23,13 @@ export function DashboardPage({ language }: DashboardPageProps) {
     };
   }, [activeSession?.active]);
 
-  const handleStartSession = (mode: 'daily' | 'interview' | 'academic', level: string) => {
+  const handleStartSession = (
+    mode: 'daily' | 'interview' | 'academic',
+    level: string,
+    accent: 'US' | 'UK'
+  ) => {
     console.log("Starting session with mode:", mode, "level:", level);
-    setActiveSession({ active: true, mode, level });
+    setActiveSession({ active: true, mode, level, accent });
   };
 
   const handleBackToDashboard = () => {
@@ -44,6 +49,7 @@ export function DashboardPage({ language }: DashboardPageProps) {
               language={language}
               mode={activeSession.mode}
               level={activeSession.level}
+              initialAccent={activeSession.accent}
               onBack={handleBackToDashboard}
               embedded
               showSessionsSidebar={false}

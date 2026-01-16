@@ -10,6 +10,9 @@ export class Conversation {
     @Column()
     userId!: string;
 
+    @Column({ nullable: true })
+    title!: string;
+
     // Kullanıcı ile ilişki (Bir kullanıcı -> Çok Sohbet)
     @ManyToOne(() => User, user => user.conversations)
     @JoinColumn({ name: "userId" })

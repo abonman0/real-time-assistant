@@ -61,6 +61,17 @@ export interface User {
   createdAt: string;
   targetLevel?: string;
   learningGoal?: string;
+  phone?: string;
+  location?: string;
+  bio?: string;
+  currentLevel?: string;
+  learningPurpose?: string;
+  avatarUrl?: string;
+  stats?: {
+    totalSessions?: number;
+    totalHours?: number;
+    averageScore?: number;
+  };
 }
 
 export interface ApiResponse<T = any> {
@@ -76,6 +87,7 @@ export interface ConversationListItem {
   date: string;
   preview?: string;
   mode?: "daily" | "interview" | "academic";
+  level?: string;
 }
 
 
@@ -91,6 +103,9 @@ export interface DashboardStats {
   sessionsCompleted: number;
   averageScore: number;
   improvementRate: number;
+  todayLiveMinutes?: number;
+  liveStreak?: number;
+  liveLongestStreak?: number;
   lastSessionScores: {
     pronunciation: number;
     fluency: number;
@@ -104,7 +119,7 @@ export interface DashboardStats {
   };
 }
 
-export interface VocabularyWord {
+export interface DashboardVocabularyWord {
   id: number;
   word: string;
   definition: string;
@@ -112,14 +127,14 @@ export interface VocabularyWord {
   isFavorite: boolean;
 }
 
-export interface VocabularyData {
+export interface DashboardVocabularyData {
   stats: {
     total: number;
     mastered: number;
     learning: number;
     favorites: number;
   };
-  words: VocabularyWord[];
+  words: DashboardVocabularyWord[];
 }
 // ------------------------------------------------------------------
 
@@ -239,6 +254,20 @@ export const authAPI = {
     }
   },
 
+  addLiveMinutes: async (minutes: number): Promise<ApiResponse<{ todayLiveMinutes: number; liveStreak: number; liveLongestStreak: number }>> => {
+    try {
+      return await apiFetch("/dashboard/live-minutes", {
+        method: "POST",
+        body: JSON.stringify({ minutes }),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to save live minutes",
+      };
+    }
+  },
+
   /**
    * Verify 2FA code
    * FR1: Two-factor authentication
@@ -338,6 +367,34 @@ export const authAPI = {
       return {
         success: false,
         error: error.message || "Failed to resend code",
+      };
+    }
+  },
+
+  requestPasswordResetLink: async (email?: string): Promise<ApiResponse> => {
+    try {
+      return await apiFetch("/auth/request-password-reset", {
+        method: "POST",
+        body: JSON.stringify({ email }),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to request password reset",
+      };
+    }
+  },
+
+  resetPasswordWithToken: async (token: string, newPassword: string): Promise<ApiResponse> => {
+    try {
+      return await apiFetch("/auth/reset-password-link", {
+        method: "POST",
+        body: JSON.stringify({ token, newPassword }),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to reset password",
       };
     }
   },
@@ -464,6 +521,26 @@ export const authAPI = {
       return {
         success: false,
         error: error.message || "Failed to disable 2FA",
+      };
+    }
+  },
+
+  /**
+   * Change user password
+   */
+  changePassword: async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<ApiResponse> => {
+    try {
+      return await apiFetch("/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to change password",
       };
     }
   },
@@ -652,7 +729,9 @@ export const conversationAPI = {
   sendMessage: async (
     sessionId: string,
     message: string,
-    mode?: string
+    mode?: string,
+    history?: Array<{ role: "user" | "assistant"; content: string }>,
+    level?: string
   ): Promise<ApiResponse<{ reply: string; analysis?: any }>> => {
     try {
       const data = await apiFetch("/conversation/message", {
@@ -661,6 +740,8 @@ export const conversationAPI = {
           sessionId,
           message,
           mode,
+          history,
+          level,
         }),
       });
 
@@ -669,6 +750,38 @@ export const conversationAPI = {
       return {
         success: false,
         error: error.message || "Failed to send message",
+      };
+    }
+  },
+
+  analyzeConversation: async (
+    sessionId: string,
+    transcript: string,
+    language: "en" | "tr",
+    mode?: string,
+    level?: string
+  ): Promise<
+    ApiResponse<{
+      scores: any;
+      feedback: string;
+      spoken_feedback: string;
+    }>
+  > => {
+    try {
+      return await apiFetch("/conversation/analyze", {
+        method: "POST",
+        body: JSON.stringify({
+          sessionId,
+          transcript,
+          language,
+          mode,
+          level,
+        }),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to analyze conversation",
       };
     }
   },
@@ -705,6 +818,36 @@ export const conversationAPI = {
       return {
         success: false,
         error: error.message || "Failed to fetch conversations",
+      };
+    }
+  },
+
+  deleteConversation: async (id: string): Promise<ApiResponse> => {
+    try {
+      return await apiFetch(`/conversation/${id}`, {
+        method: "DELETE",
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to delete conversation",
+      };
+    }
+  },
+
+  updateConversationTitle: async (
+    id: string,
+    title: string
+  ): Promise<ApiResponse<{ id: string; title: string }>> => {
+    try {
+      return await apiFetch(`/conversation/${id}/title`, {
+        method: "PUT",
+        body: JSON.stringify({ title }),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to update title",
       };
     }
   },
@@ -772,7 +915,7 @@ export const guestAPI = {
    * FR2: Guest data not permanently stored
    */
   startGuestSession: async (): Promise<
-    ApiResponse<{ sessionId: string; expiresAt: string }>
+    ApiResponse<{ user?: User; requires2FA: boolean }>
   > => {
     try {
       return await apiFetch("/guest/session", {
@@ -829,21 +972,145 @@ export const dashboardAPI = {
   },
 };
 
-// ============================================================================
+export interface SpeakingTestEvaluateRequest {
+  level: string;
+  purpose: "general" | "interview" | "academic";
+  responses: Array<{
+    questionId: number;
+    question: string;
+    transcript: string;
+    durationSeconds?: number;
+  }>;
+}
+
+export interface SpeakingTestEvaluateResult {
+  questionId: number;
+  verdict: "correct" | "incorrect";
+  answerLevel?: "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
+  scores?: {
+    pronunciation: number;
+    fluency: number;
+    grammar: number;
+    vocabulary: number;
+    coherence: number;
+  };
+  strengths?: string[];
+  issues: string[];
+  suggestions: string[];
+  mispronouncedWordsLikely?: string[];
+  improvedAnswer?: string;
+}
+
+export interface SpeakingTestEvaluateResponse {
+  summary: {
+    correctCount: number;
+    incorrectCount: number;
+  };
+  results: SpeakingTestEvaluateResult[];
+}
+
+export interface SpeakingTestHistoryItem {
+  id: string;
+  userId: string;
+  level: string;
+  purpose: string;
+  correctCount: number;
+  incorrectCount: number;
+  createdAt: string;
+}
+
+export interface SpeakingTestHistoryDetail extends SpeakingTestHistoryItem {
+  evaluation: SpeakingTestEvaluateResponse | null;
+}
+
+export const speakingTestAPI = {
+  evaluate: async (
+    payload: SpeakingTestEvaluateRequest
+  ): Promise<ApiResponse<SpeakingTestEvaluateResponse>> => {
+    try {
+      return await apiFetch("/speaking-test/evaluate", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to evaluate speaking test",
+      };
+    }
+  },
+
+  getHistory: async (): Promise<ApiResponse<SpeakingTestHistoryItem[]>> => {
+    try {
+      return await apiFetch("/speaking-test/history");
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to fetch speaking test history",
+      };
+    }
+  },
+
+  getHistoryItem: async (
+    id: string
+  ): Promise<ApiResponse<SpeakingTestHistoryDetail>> => {
+    try {
+      return await apiFetch(`/speaking-test/history/${id}`);
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to fetch speaking test history item",
+      };
+    }
+  },
+
+  saveHistory: async (payload: {
+    level: string;
+    purpose: "general" | "interview" | "academic";
+    evaluation: SpeakingTestEvaluateResponse;
+  }): Promise<ApiResponse<SpeakingTestHistoryItem>> => {
+    try {
+      return await apiFetch("/speaking-test/history", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to save speaking test history",
+      };
+    }
+  },
+
+  deleteHistoryItem: async (id: string): Promise<ApiResponse> => {
+    try {
+      return await apiFetch(`/speaking-test/history/${id}`, {
+        method: "DELETE",
+      });
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to delete speaking test history",
+      };
+    }
+  },
+};
+
 // Vocabulary API
 // ============================================================================
 
 export interface VocabularyWord {
   id: number;
+  userId?: string;
   word: string;
-  translation: string;
-  pronunciation: string;
-  definition: string;
-  example: string;
-  category: string;
-  difficulty: "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
-  status: "new" | "learning" | "mastered";
-  isFavorite: boolean;
+  translation?: string;
+  pronunciation?: string;
+  definition?: string;
+  example?: string;
+  category?: string;
+  difficulty?: string;
+  status?: string;
+  isFavorite?: boolean;
   createdAt: string;
 }
 
@@ -872,7 +1139,7 @@ export const vocabularyAPI = {
     definition?: string;
     example_sentence?: string;
     category?: string;
-    difficulty?: "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
+    difficulty?: string;
   }): Promise<ApiResponse<VocabularyWord>> => {
     try {
       return await apiFetch("/vocabulary", {
@@ -899,8 +1166,8 @@ export const vocabularyAPI = {
       definition?: string;
       example_sentence?: string;
       category?: string;
-      difficulty?: "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
-      status?: "new" | "learning" | "mastered";
+      difficulty?: string;
+      status?: string;
       is_favorite?: boolean;
     }
   ): Promise<ApiResponse<VocabularyWord>> => {
@@ -961,7 +1228,19 @@ export interface PerformanceStats {
     fluency: number;
     grammar: number;
     vocabulary: number;
+    coherence?: number;
+    accuracy?: number;
   };
+  comment?: string;
+}
+
+export interface AiFeedbackReport {
+  period: "week" | "month" | "year";
+  from: string;
+  to: string;
+  generatedAt: string;
+  feedbackText: string;
+  source?: "ai" | "fallback";
 }
 
 export const reportsAPI = {
@@ -993,6 +1272,22 @@ export const reportsAPI = {
       return {
         success: false,
         error: error.message || "Failed to fetch performance stats",
+      };
+    }
+  },
+
+  getAiFeedbackReport: async (
+    period: "week" | "month" | "year",
+    lang?: "en" | "tr"
+  ): Promise<ApiResponse<AiFeedbackReport>> => {
+    try {
+      const l = lang === "en" ? "en" : lang === "tr" ? "tr" : undefined;
+      const langQuery = l ? `&lang=${l}` : "";
+      return await apiFetch(`/reports/ai-feedback?period=${period}${langQuery}`);
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || "Failed to fetch AI feedback report",
       };
     }
   },

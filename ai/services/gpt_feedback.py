@@ -218,6 +218,8 @@ class GPTFeedback:
         self,
         user_text: str,
         history: Optional[List[Dict[str, str]]] = None,
+        level: Optional[str] = None,
+        mode: Optional[str] = None,
     ) -> Dict[str, Any]:
         user_text = (user_text or "").strip()
         if not user_text:
@@ -229,6 +231,78 @@ class GPTFeedback:
             }
 
         prompt_user_text = _capitalize_first_letter_for_prompt(user_text)
+
+        lvl = (level or "").strip().upper()
+        if lvl and len(lvl) >= 2:
+            lvl = lvl[:2]
+
+        level_rules = ""
+        if lvl == "A1":
+            level_rules = (
+                "\n\nLanguage level: A1 (very simple English).\n"
+                "- Use very short sentences (5–10 words).\n"
+                "- Use common words only. Avoid idioms, slang, and phrasal verbs.\n"
+                "- Ask very simple follow-up questions (yes/no or one choice).\n"
+            )
+        elif lvl == "A2":
+            level_rules = (
+                "\n\nLanguage level: A2 (simple English).\n"
+                "- Use short sentences. Prefer common words.\n"
+                "- Avoid idioms and complex grammar.\n"
+                "- Ask simple follow-up questions.\n"
+            )
+        elif lvl == "B1":
+            level_rules = (
+                "\n\nLanguage level: B1 (intermediate).\n"
+                "- Use clear, natural sentences.\n"
+                "- Avoid very advanced vocabulary. Explain briefly if needed.\n"
+            )
+        elif lvl == "B2":
+            level_rules = (
+                "\n\nLanguage level: B2 (upper-intermediate).\n"
+                "- Use natural English with some variety.\n"
+                "- Keep it clear and not overly academic.\n"
+            )
+        elif lvl == "C1":
+            level_rules = (
+                "\n\nLanguage level: C1 (advanced).\n"
+                "- Use natural, fluent English. You can use richer vocabulary.\n"
+            )
+        elif lvl == "C2":
+            level_rules = (
+                "\n\nLanguage level: C2 (near-native).\n"
+                "- Use very natural, nuanced English.\n"
+            )
+
+        m = (mode or "").strip().lower()
+        purpose_rules = ""
+        if m in ("interview", "job", "job_interview", "job-interview"):
+            purpose_rules = (
+                "\n\nPurpose: Job interview practice.\n"
+                "- Act as a professional interviewer.\n"
+                "- Ask interview questions (experience, strengths, weaknesses, motivation).\n"
+                "- Keep the conversation focused on interview preparation at all times.\n"
+                "- If the user goes off-topic (daily chat), answer briefly then return to interview questions.\n"
+                "- Ask ONE interview question at a time.\n"
+                "- Do NOT switch to daily small talk.\n"
+            )
+        elif m in ("academic", "academic_english", "academic-instructor", "academic instructor"):
+            purpose_rules = (
+                "\n\nPurpose: Academic English practice.\n"
+                "- Act as an academic instructor.\n"
+                "- Focus on study/research topics, explaining ideas clearly.\n"
+                "- Ask academic-style questions (opinions, reasons, examples) but match the user's level.\n"
+                "- Keep the conversation focused on academic topics at all times.\n"
+                "- If the user goes off-topic, answer briefly then return to the academic topic with a question.\n"
+                "- Do NOT switch to daily small talk.\n"
+            )
+        else:
+            purpose_rules = (
+                "\n\nPurpose: Daily conversation practice.\n"
+                "- Keep it friendly and natural for everyday situations.\n"
+                "- Ask practical daily-life questions (routine, hobbies, plans).\n"
+                "- Keep the conversation focused on daily conversation.\n"
+            )
 
         messages: List[Dict[str, str]] = [
             {
@@ -244,12 +318,14 @@ class GPTFeedback:
                     "- NEVER mention punctuation/capitalization.\n"
                     "- No vague phrases like 'good job', 'be clear', 'needs adjustments'.\n"
                     "- If you give feedback, it must be specific (e.g., Say: \"...\")."
+                    f"{level_rules}"
+                    f"{purpose_rules}"
                 ),
             }
         ]
 
         if history:
-            for m in history[-8:]:
+            for m in history[-200:]:
                 if isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str):
                     messages.append({"role": m["role"], "content": m["content"]})
 
@@ -426,3 +502,356 @@ class GPTFeedback:
             "practice_plan": obj.get("practice_plan") or [],
             "estimated_level": (obj.get("estimated_level") or "").strip(),
         }
+
+    def analyze_skills(
+        self,
+        user_messages: List[str],
+        pronunciation_scores: List[int],
+        fluency_scores: List[int],
+        grammar_scores: List[int],
+    ) -> Dict[str, Any]:
+        """
+        AI ile kullanıcının Pronunciation, Fluency, Grammar, Vocabulary
+        becerilerini analiz et ve 0-100 arası skorlar + yorum döndür.
+        """
+        if not user_messages:
+            return {
+                "pronunciation": 0,
+                "fluency": 0,
+                "grammar": 0,
+                "vocabulary": 0,
+                "comment": "",
+            }
+
+        # Kullanıcı mesajlarını özetle (max 40)
+        sample_messages = user_messages[:40]
+        messages_text = "\n".join([f"- {m}" for m in sample_messages if m.strip()])
+
+        # Mevcut skorların ortalamasını hesapla (varsa)
+        avg_pron = sum(pronunciation_scores) / len(pronunciation_scores) if pronunciation_scores else 0
+        avg_flu = sum(fluency_scores) / len(fluency_scores) if fluency_scores else 0
+        avg_gram = sum(grammar_scores) / len(grammar_scores) if grammar_scores else 0
+
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are an expert English language assessor. Analyze the user's messages and provide skill scores.\n"
+                    "Return STRICT JSON with keys:\n"
+                    "pronunciation: integer 0-100 (based on provided avg score and message complexity)\n"
+                    "fluency: integer 0-100 (sentence flow, natural expression, hesitation patterns)\n"
+                    "grammar: integer 0-100 (grammatical accuracy, sentence structure)\n"
+                    "vocabulary: integer 0-100 (word variety, appropriate word choice, range of expressions)\n"
+                    "comment: string (1-2 sentences summarizing the user's overall English ability and main area to improve)\n\n"
+                    "Be fair but constructive. If no data, estimate based on message quality."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"User's recent messages:\n{messages_text}\n\n"
+                    f"Existing average scores (if any):\n"
+                    f"- Pronunciation: {int(avg_pron)}\n"
+                    f"- Fluency: {int(avg_flu)}\n"
+                    f"- Grammar: {int(avg_gram)}\n\n"
+                    "Analyze these and provide comprehensive skill scores with a brief comment."
+                ),
+            },
+        ]
+
+        res = self._create_chat_completion_resilient(
+            model=self.feedback_model,
+            messages=messages,
+            max_out_tokens=300,
+            temperature=None,
+            json_mode=True,
+        )
+
+        raw = (res.choices[0].message.content or "").strip()
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            # Some providers/models may still wrap JSON with extra text.
+            # Try extracting the first JSON object.
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                try:
+                    obj = json.loads(raw[start : end + 1])
+                except Exception:
+                    obj = {}
+            else:
+                obj = {}
+
+        def _clamp01(v: float) -> int:
+            try:
+                n = int(round(float(v)))
+            except Exception:
+                n = 0
+            return max(0, min(100, n))
+
+        def _heuristic_scores(msgs: List[str]) -> Dict[str, Any]:
+            text = " ".join([m.strip() for m in (msgs or []) if isinstance(m, str) and m.strip()])
+            if not text:
+                return {
+                    "pronunciation": 0,
+                    "fluency": 0,
+                    "grammar": 0,
+                    "vocabulary": 0,
+                    "comment": "",
+                }
+
+            words = re.findall(r"[A-Za-z']+", text.lower())
+            total = len(words)
+            uniq = len(set(words)) if total else 0
+            diversity = (uniq / total) if total else 0.0
+            avg_word_len = (sum(len(w) for w in words) / total) if total else 0.0
+
+            sentences = [s.strip() for s in re.split(r"[.!?]+", text) if s.strip()]
+            sent_count = len(sentences) if sentences else 1
+            avg_sent_len = (total / sent_count) if sent_count else float(total)
+
+            connector_set = {
+                "because",
+                "so",
+                "but",
+                "and",
+                "or",
+                "however",
+                "although",
+                "though",
+                "therefore",
+                "then",
+                "also",
+                "moreover",
+                "instead",
+                "for",
+                "example",
+            }
+            connector_count = sum(1 for w in words if w in connector_set)
+            connector_ratio = connector_count / max(1, total)
+
+            long_word_ratio = (sum(1 for w in words if len(w) >= 7) / max(1, total))
+
+            common_misspellings = {
+                "definately",
+                "definetely",
+                "teh",
+                "becouse",
+                "wich",
+                "recieve",
+                "seperately",
+                "occured",
+                "alot",
+            }
+            misspell_count = sum(1 for w in words if w in common_misspellings)
+            repeated = bool(re.search(r"\b(\w+)\s+\1\b", text.lower()))
+
+            pron = 60.0 + (avg_word_len - 4.5) * 6.0 - misspell_count * 10.0
+            flu = 45.0 + min(28.0, avg_sent_len * 1.6) + min(12.0, connector_ratio * 200.0)
+            gram = 50.0 + min(18.0, sent_count * 2.5)
+            vocab = 40.0 + min(35.0, diversity * 100.0 * 0.7) + min(15.0, long_word_ratio * 200.0)
+
+            if sent_count <= 1 and total >= 25:
+                flu -= 8.0
+                gram -= 8.0
+            if repeated:
+                flu -= 6.0
+                gram -= 6.0
+            if total <= 6:
+                flu -= 10.0
+                vocab -= 10.0
+
+            pron_i = _clamp01(pron)
+            flu_i = _clamp01(flu)
+            gram_i = _clamp01(gram)
+            vocab_i = _clamp01(vocab)
+
+            comment = (
+                "Your current level looks developing. Focus on writing complete sentences and using more varied vocabulary."
+                if (flu_i < 55 or gram_i < 55)
+                else "You are communicating clearly. To improve further, use more connectors and slightly more varied vocabulary."
+            )
+
+            return {
+                "pronunciation": pron_i,
+                "fluency": flu_i,
+                "grammar": gram_i,
+                "vocabulary": vocab_i,
+                "comment": comment,
+            }
+
+        def _int_score(x, default=0):
+            try:
+                v = int(x)
+                return max(0, min(100, v))
+            except Exception:
+                return default
+
+        pronunciation = _int_score(obj.get("pronunciation"), int(avg_pron) if avg_pron else 50)
+        fluency = _int_score(obj.get("fluency"), int(avg_flu) if avg_flu else 50)
+        grammar = _int_score(obj.get("grammar"), int(avg_gram) if avg_gram else 50)
+        vocabulary = _int_score(obj.get("vocabulary"), 50)
+        comment = (obj.get("comment") or "").strip()
+
+        if not comment and pronunciation == 50 and fluency == 50 and grammar == 50 and vocabulary == 50:
+            h = _heuristic_scores(user_messages)
+            return {
+                "pronunciation": h.get("pronunciation", 0),
+                "fluency": h.get("fluency", 0),
+                "grammar": h.get("grammar", 0),
+                "vocabulary": h.get("vocabulary", 0),
+                "comment": h.get("comment", ""),
+            }
+
+        return {
+            "pronunciation": pronunciation,
+            "fluency": fluency,
+            "grammar": grammar,
+            "vocabulary": vocabulary,
+            "comment": comment,
+        }
+
+    def analyze_conversation(
+        self,
+        user_messages: List[str],
+        language: str = "en",
+        level: Optional[str] = None,
+        mode: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        msgs = [m.strip() for m in (user_messages or []) if isinstance(m, str) and m.strip()]
+        text = "\n".join([f"- {m}" for m in msgs[:80]])
+
+        total_words = len(re.findall(r"[A-Za-z']+", " ".join(msgs).lower()))
+        message_count = len(msgs)
+
+        lang = (language or "en").strip().lower()
+        lang = "tr" if lang.startswith("tr") else "en"
+
+        lvl = (level or "").strip().upper()
+        if lvl and len(lvl) >= 2:
+            lvl = lvl[:2]
+
+        m = (mode or "").strip().lower()
+
+        rid = (request_id or "").strip()
+
+        # If there is too little data, do not call the LLM.
+        if message_count < 2 or total_words < 18:
+            if lang == "tr":
+                feedback = (
+                    "Detaylı analiz için henüz veri az.\n"
+                    "Lütfen 3-5 kısa cümle daha söyle. Örnek:\n"
+                    "- Bugün ne yaptın?\n"
+                    "- Hafta sonu planın ne?\n"
+                    "- En sevdiğin film nedir, neden?\n"
+                    f"(request_id: {rid or 'n/a'})"
+                )
+                spoken = "Şu an veri az. Lütfen 3-5 kısa cümle daha söyle; sonra sana konuşmana özel egzersizler önereceğim."
+            else:
+                feedback = (
+                    "There isn’t enough data for a detailed analysis yet.\n"
+                    "Please say 3–5 more short sentences. For example:\n"
+                    "- What did you do today?\n"
+                    "- What are your plans for the weekend?\n"
+                    "- What is your favorite movie, and why?\n"
+                    f"(request_id: {rid or 'n/a'})"
+                )
+                spoken = "There isn’t enough data yet. Please say 3–5 short sentences first, then I’ll suggest exercises tailored to your speech."
+
+            return {
+                "scores": {"pronunciation": 0, "fluency": 0, "grammar": 0, "vocabulary": 0},
+                "strengths": [],
+                "improvements": ["Need more speaking samples"],
+                "exercises": [
+                    "Speak 3–5 short sentences (6–12 words each)",
+                    "Describe your day in 5 sentences",
+                    "Answer one question with 3 reasons",
+                    "Record yourself for 30 seconds and replay",
+                ],
+                "feedback": feedback,
+                "spoken_feedback": spoken,
+            }
+
+        system = (
+            "You are an expert English speaking coach and assessor.\n"
+            "You will analyze a learner's conversation and produce a tailored report.\n\n"
+            "OUTPUT RULES (IMPORTANT):\n"
+            "- Return STRICT JSON only. No markdown. No code fences.\n"
+            "- Use the user's language: Turkish if language=tr, otherwise English.\n"
+            "- Vary the wording between runs. Avoid repeating the same 'In short...' sentence every time.\n"
+            "- If there is little data, explicitly say so and ask the learner to speak more (give 3 concrete prompts).\n"
+            "- Include strengths (what is good) and improvements (what to fix) based on the actual messages.\n"
+            "- Suggest corrective exercises for the weakest areas (at least 4 bullet items).\n"
+            "- If performance is strong, say that clearly and give advanced improvement tips.\n\n"
+            "Return JSON schema exactly:\n"
+            "{"
+            "  \"scores\": {\"pronunciation\": 0, \"fluency\": 0, \"grammar\": 0, \"vocabulary\": 0},"
+            "  \"strengths\": [\"...\"],"
+            "  \"improvements\": [\"...\"],"
+            "  \"exercises\": [\"...\"],"
+            "  \"feedback\": \"multi-line detailed feedback text\","
+            "  \"spoken_feedback\": \"a shorter 3-5 sentence spoken version\""
+            "}"
+        )
+
+        user = (
+            f"Context:\n"
+            f"- language: {lang}\n"
+            f"- level: {lvl or 'unknown'}\n"
+            f"- mode: {m or 'unknown'}\n"
+            f"- message_count: {message_count}\n"
+            f"- total_words: {total_words}\n"
+            f"- request_id: {rid or 'n/a'}\n\n"
+            f"Learner messages:\n{text}\n"
+        )
+
+        res = self._create_chat_completion_resilient(
+            model=self.feedback_model,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            max_out_tokens=900,
+            temperature=None,
+            json_mode=True,
+        )
+
+        raw = (res.choices[0].message.content or "").strip()
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            start = raw.find("{")
+            end = raw.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                try:
+                    obj = json.loads(raw[start : end + 1])
+                except Exception:
+                    obj = {}
+            else:
+                obj = {}
+
+        scores = obj.get("scores") if isinstance(obj, dict) else None
+        if not isinstance(scores, dict):
+            scores = {}
+
+        def _int01(x, default=0):
+            try:
+                v = int(x)
+                return max(0, min(100, v))
+            except Exception:
+                return default
+
+        out = {
+            "scores": {
+                "pronunciation": _int01(scores.get("pronunciation"), 0),
+                "fluency": _int01(scores.get("fluency"), 0),
+                "grammar": _int01(scores.get("grammar"), 0),
+                "vocabulary": _int01(scores.get("vocabulary"), 0),
+            },
+            "strengths": obj.get("strengths") if isinstance(obj.get("strengths"), list) else [],
+            "improvements": obj.get("improvements") if isinstance(obj.get("improvements"), list) else [],
+            "exercises": obj.get("exercises") if isinstance(obj.get("exercises"), list) else [],
+            "feedback": (obj.get("feedback") or "").strip() if isinstance(obj.get("feedback"), str) else "",
+            "spoken_feedback": (obj.get("spoken_feedback") or "").strip() if isinstance(obj.get("spoken_feedback"), str) else "",
+        }
+
+        return out

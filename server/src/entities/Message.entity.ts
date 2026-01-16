@@ -34,6 +34,24 @@ export class Message {
 
     @Column({ nullable: true })
     fluencyScore!: number;
+
+    // Comprehensive AI analysis stored as JSON
+    @Column("json", { nullable: true })
+    analysis!: {
+        scores?: {
+            pronunciation?: number;
+            fluency?: number;
+            grammar?: number;
+            vocabulary?: number;
+            coherence?: number;
+            accuracy?: number;
+        };
+        strengths?: string[];
+        weaknesses?: string[];
+        suggestions?: string[];
+        detailedFeedback?: string;
+        timestamp?: string;
+    };
     // -------------------------------------
 
     @CreateDateColumn()

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { X, Mail, Lock, Shield, AlertCircle } from "lucide-react";
+import { X, Mail, Lock, Shield, AlertCircle, UserPlus } from "lucide-react";
 import { validateEmail } from "../utils/validation";
-import { authAPI } from "../services/api";
+import { authAPI, guestAPI } from "../services/api";
 import { TwoFactorModal } from "./TwoFactorModal";
 
 interface LoginModalProps {
@@ -48,6 +48,9 @@ export function LoginModal({
       noAccount: "Don't have an account?",
       signUp: "Sign Up",
       secureLogin: "Secure login with 2FA available",
+      tryAsGuest: "Try as Guest",
+      guestLoading: "Creating guest session...",
+      orDivider: "or",
     },
     tr: {
       title: "Tekrar Hoş Geldiniz",
@@ -61,6 +64,9 @@ export function LoginModal({
       noAccount: "Hesabınız yok mu?",
       signUp: "Kayıt Ol",
       secureLogin: "2FA ile güvenli giriş mevcut",
+      tryAsGuest: "Misafir Olarak Dene",
+      guestLoading: "Misafir oturumu oluşturuluyor...",
+      orDivider: "veya",
     },
   };
 
@@ -158,6 +164,39 @@ export function LoginModal({
 
   const handle2FAClose = () => {
     setShow2FA(false);
+  };
+
+  const handleGuestLogin = async () => {
+    setErrors([]);
+    setIsLoading(true);
+
+    try {
+      const response = await guestAPI.startGuestSession();
+
+      if (response.success && response.data?.user) {
+        console.log("✅ Guest session created:", response.data.user);
+        localStorage.setItem("userId", response.data.user.id);
+        localStorage.setItem("isGuest", "true");
+        if (onLoginSuccess) {
+          onLoginSuccess();
+        }
+        onClose();
+      } else {
+        setErrors([
+          response.error ||
+            (language === "en" ? "Failed to create guest session" : "Misafir oturumu oluşturulamadı"),
+        ]);
+      }
+    } catch (error: any) {
+      setErrors([
+        error.message ||
+          (language === "en"
+            ? "An error occurred. Please try again."
+            : "Bir hata oluştu. Lütfen tekrar deneyin."),
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -319,6 +358,28 @@ export function LoginModal({
               {isLoading ? content.loggingIn : content.loginButton}
             </button>
           </form>
+
+          <div className="mt-4 flex items-center gap-3">
+            <div className="flex-1 h-px bg-gray-300 dark:bg-gray-700"></div>
+            <span className="text-gray-500 dark:text-gray-400 text-sm" style={{ fontFamily: "Inter, sans-serif" }}>
+              {content.orDivider}
+            </span>
+            <div className="flex-1 h-px bg-gray-300 dark:bg-gray-700"></div>
+          </div>
+
+          <button
+            onClick={handleGuestLogin}
+            disabled={isLoading}
+            className="w-full mt-4 py-3 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors border border-gray-300 dark:border-gray-600 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            style={{
+              fontFamily: "Inter, sans-serif",
+              fontWeight: 600,
+              fontSize: "16px",
+            }}
+          >
+            <UserPlus className="w-5 h-5" />
+            {isLoading ? content.guestLoading : content.tryAsGuest}
+          </button>
 
           <div className="mt-6 text-center">
             <span

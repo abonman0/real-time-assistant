@@ -15,12 +15,14 @@ import {
   Globe,
 } from "lucide-react";
 import { userAPI, dashboardAPI, authAPI } from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
 
 interface ProfilePageProps {
   language: "en" | "tr";
 }
 
 export function ProfilePage({ language }: ProfilePageProps) {
+  const { refreshUser } = useAuth();
   const [isEditing, setIsEditing] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -233,6 +235,13 @@ export function ProfilePage({ language }: ProfilePageProps) {
           setAvatarUrl(updatedUser.avatarUrl || avatarUrl);
           setAvatarPreview(updatedUser.avatarUrl || avatarPreview);
         }
+
+        try {
+          await refreshUser();
+        } catch (error) {
+          console.error("Failed to refresh user after profile update:", error);
+        }
+
         setSuccess(
           language === "en"
             ? "Profile updated successfully!"
@@ -433,109 +442,8 @@ export function ProfilePage({ language }: ProfilePageProps) {
             <p className="text-gray-600 dark:text-gray-400 text-sm mb-4">
               {formData.email}
             </p>
-
-            <div className="flex items-center justify-center gap-2 mb-4">
-              <div className="px-4 py-2 bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-lg text-sm font-semibold">
-                {content.currentLevel}: {currentLevel}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-center gap-2">
-              <div className="px-3 py-1.5 bg-orange-50 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 rounded-full text-sm font-semibold flex items-center gap-1">
-                <span>🔥</span>
-                <span>
-                  {streakData.currentStreak}{" "}
-                  {language === "en" ? "days" : "gün"}
-                </span>
-              </div>
-            </div>
           </div>
 
-          {/* Stats Card */}
-          <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-            <h3
-              className="text-gray-900 dark:text-white mb-4"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 600,
-                fontSize: "16px",
-              }}
-            >
-              {content.stats}
-            </h3>
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Target className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                  <span className="text-gray-700 dark:text-gray-300 text-sm">
-                    {content.totalSessions}
-                  </span>
-                </div>
-                <span className="text-gray-900 dark:text-white font-bold">
-                  {profileStats.totalSessions}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Zap className="w-5 h-5 text-purple-600 dark:text-purple-400" />
-                  <span className="text-gray-700 dark:text-gray-300 text-sm">
-                    {content.totalHours}
-                  </span>
-                </div>
-                <span className="text-gray-900 dark:text-white font-bold">
-                  {profileStats.totalHours.toFixed(1)}h
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Award className="w-5 h-5 text-green-600 dark:text-green-400" />
-                  <span className="text-gray-700 dark:text-gray-300 text-sm">
-                    {content.averageScore}
-                  </span>
-                </div>
-                <span className="text-gray-900 dark:text-white font-bold">
-                  {profileStats.averageScore}%
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Achievements Card */}
-          <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-            <h3
-              className="text-gray-900 dark:text-white mb-4"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 600,
-                fontSize: "16px",
-              }}
-            >
-              {content.achievements}
-            </h3>
-            <div className="grid grid-cols-2 gap-3">
-              {achievements.length === 0 ? (
-                <div className="col-span-2 text-center py-4 text-gray-500 dark:text-gray-400 text-sm">
-                  {language === "en" ? "No achievements yet" : "Henüz başarı yok"}
-                </div>
-              ) : (
-                achievements.map((achievement) => (
-                  <div
-                    key={achievement.id}
-                    className={`text-center p-3 rounded-xl border transition-all ${
-                      achievement.unlocked
-                        ? "bg-gradient-to-br from-yellow-50 to-orange-50 dark:from-yellow-900/20 dark:to-orange-900/20 border-yellow-200 dark:border-yellow-800"
-                        : "bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600 opacity-50"
-                    }`}
-                  >
-                    <div className="text-3xl mb-1">{achievement.icon}</div>
-                    <div className="text-xs text-gray-700 dark:text-gray-300">
-                      {achievement.name}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
         </div>
 
         {/* Right Column - Details */}
@@ -703,142 +611,6 @@ export function ProfilePage({ language }: ProfilePageProps) {
                 </button>
               </div>
             )}
-          </div>
-
-          {/* Learning Profile */}
-          <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-            <h3
-              className="text-gray-900 dark:text-white mb-4"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 600,
-                fontSize: "18px",
-              }}
-            >
-              {content.learningProfile}
-            </h3>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label
-                  className="block text-gray-700 dark:text-gray-300 text-sm mb-2"
-                  style={{ fontFamily: "Inter, sans-serif", fontWeight: 500 }}
-                >
-                  {content.targetLevel}
-                </label>
-                {isEditing ? (
-                  <select
-                    value={formData.targetLevel}
-                    onChange={(e) =>
-                      setFormData({ ...formData, targetLevel: e.target.value })
-                    }
-                    className="w-full px-4 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-[#4A6CF7] cursor-pointer"
-                  >
-                    <option value="A1">A1</option>
-                    <option value="A2">A2</option>
-                    <option value="B1">B1</option>
-                    <option value="B2">B2</option>
-                    <option value="C1">C1</option>
-                    <option value="C2">C2</option>
-                  </select>
-                ) : (
-                  <div className="w-full px-4 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white">
-                    {formData.targetLevel}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label
-                  className="block text-gray-700 dark:text-gray-300 text-sm mb-2"
-                  style={{ fontFamily: "Inter, sans-serif", fontWeight: 500 }}
-                >
-                  {content.learningGoal}
-                </label>
-                {isEditing ? (
-                  <select
-                    value={formData.learningGoal}
-                    onChange={(e) =>
-                      setFormData({ ...formData, learningGoal: e.target.value })
-                    }
-                    className="w-full px-4 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-[#4A6CF7] cursor-pointer"
-                  >
-                    <option value="General">General</option>
-                    <option value="Business Communication">Business Communication</option>
-                    <option value="Daily Conversation">Daily Conversation</option>
-                    <option value="Academic English">Academic English</option>
-                    <option value="Travel & Tourism">Travel & Tourism</option>
-                  </select>
-                ) : (
-                  <div className="w-full px-4 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg text-gray-900 dark:text-white">
-                    {formData.learningGoal}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Account Settings */}
-          <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-            <h3
-              className="text-gray-900 dark:text-white mb-4"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 600,
-                fontSize: "18px",
-              }}
-            >
-              {content.accountSettings}
-            </h3>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Bell className="w-5 h-5 text-gray-600 dark:text-gray-400" />
-                  <div>
-                    <div className="text-gray-900 dark:text-white text-sm font-medium">
-                      {content.notifications}
-                    </div>
-                    <div className="text-gray-600 dark:text-gray-400 text-xs">
-                      {language === "en"
-                        ? "Receive practice reminders"
-                        : "Pratik hatırlatıcıları alın"}
-                    </div>
-                  </div>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="sr-only peer"
-                    defaultChecked
-                  />
-                  <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 dark:peer-focus:ring-blue-800 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-gray-600 peer-checked:bg-[#4A6CF7]"></div>
-                </label>
-              </div>
-
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <Shield className="w-5 h-5 text-gray-600 dark:text-gray-400" />
-                  <div>
-                    <div className="text-gray-900 dark:text-white text-sm font-medium">
-                      {content.twoFactor}
-                    </div>
-                    <div className="text-gray-600 dark:text-gray-400 text-xs">
-                      {language === "en"
-                        ? "Extra security for your account"
-                        : "Hesabınız için ekstra güvenlik"}
-                    </div>
-                  </div>
-                </div>
-                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                  has2FA
-                    ? "bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400"
-                    : "bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-400"
-                }`}>
-                  {has2FA ? content.enabled : content.disabled}
-                </span>
-              </div>
-            </div>
           </div>
 
           {/* Danger Zone */}

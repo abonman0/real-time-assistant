@@ -39,6 +39,27 @@ export class UserPerformance {
     @Column({ default: 0 })
     vocabularyScore!: number;
 
+    @Column({ default: 0 })
+    liveMinutesToday!: number;
+
+    @Column({ nullable: true })
+    liveMinutesDate!: Date;
+
+    @Column({ default: 0 })
+    liveCurrentStreak!: number;
+
+    @Column({ default: 0 })
+    liveLongestStreak!: number;
+
+    @Column({ nullable: true })
+    liveLastActiveDate!: Date;
+
+    @Column({ default: 0 })
+    dailyLiveMinutes!: number;
+
+    @Column({ default: 0 })
+    dailyLiveStreak!: number;
+
     @UpdateDateColumn()
     updatedAt!: Date;
 }

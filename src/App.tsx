@@ -15,6 +15,7 @@ import { ImageWithFallback } from "./components/figma/ImageWithFallback";
 import { LoginModal } from "./components/LoginModal";
 import { SignupModal } from "./components/SignupModal";
 import { ForgotPasswordModal } from "./components/ForgotPasswordModal";
+import { ResetPasswordModal } from "./components/ResetPasswordModal";
 import { PracticeModeCard } from "./components/PracticeModeCard";
 import { Footer } from "./components/Footer";
 import { Sidebar } from "./components/Sidebar";
@@ -23,22 +24,24 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { PracticeChatsPage } from "./pages/PracticeChatsPage";
 import { SpeakingTest } from "./components/SpeakingTest";
 import { Reports } from "./components/Reports";
-import { Vocabulary } from "./components/Vocabulary";
 import { ProfilePage } from "./components/ProfilePage";
 import { SettingsPage } from "./components/SettingsPage";
+import { Vocabulary } from "./components/Vocabulary";
 import { guestAPI, userAPI } from "./services/api";
 import { useAuth } from "./contexts/AuthContext";
 
 export default function App() {
-  const { isAuthenticated, logout, login: refreshAuth } = useAuth();
+  const { isAuthenticated, isLoading, logout, login: refreshAuth } = useAuth();
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showSignupModal, setShowSignupModal] = useState(false);
   const [showForgotPasswordModal, setShowForgotPasswordModal] = useState(false);
+  const [showResetPasswordModal, setShowResetPasswordModal] = useState(false);
+  const [resetToken, setResetToken] = useState<string>("");
   const [language, setLanguage] = useState<"en" | "tr">("en");
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [activePage, setActivePage] = useState("home");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isGuest, setIsGuest] = useState(false);
+  const [isGuest, setIsGuest] = useState(() => localStorage.getItem("isGuest") === "true");
 
   // Initialize dark mode from localStorage or system preference
   useEffect(() => {
@@ -52,10 +55,33 @@ export default function App() {
       document.documentElement.classList.add("dark");
     }
 
-    // Check if user is in guest mode
-    const guestMode = localStorage.getItem("isGuest") === "true";
-    setIsGuest(guestMode);
   }, []);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const token = params.get("resetToken") || "";
+      if (token.trim()) {
+        setResetToken(token);
+        setShowResetPasswordModal(true);
+        setShowLoginModal(false);
+        setShowSignupModal(false);
+        setShowForgotPasswordModal(false);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const clearResetTokenFromUrl = () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("resetToken");
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // ignore
+    }
+  };
 
   const toggleDarkMode = () => {
     setIsDarkMode((prev) => {
@@ -79,6 +105,23 @@ export default function App() {
 
       return newValue;
     });
+  };
+
+  const handleResetPasswordSuccess = async () => {
+    clearResetTokenFromUrl();
+    setShowResetPasswordModal(false);
+    setResetToken("");
+
+    try {
+      await logout();
+    } catch {
+      // ignore
+    }
+
+    setIsGuest(false);
+    localStorage.removeItem("isGuest");
+    setActivePage("home");
+    setShowLoginModal(true);
   };
 
   const toggleLanguage = () => {
@@ -106,15 +149,35 @@ export default function App() {
 
   const handleLoginSuccess = () => {
     refreshAuth(); // Refresh user data from context
+    setIsGuest(localStorage.getItem("isGuest") === "true");
     setShowLoginModal(false);
   };
 
   const handleSignupSuccess = () => {
     refreshAuth(); // Refresh user data from context
+    setIsGuest(localStorage.getItem("isGuest") === "true");
     setShowSignupModal(false);
   };
 
-  const handleGuestAccess = async () => {};
+  useEffect(() => {
+    if (isGuest && activePage === "test") {
+      setActivePage("home");
+    }
+  }, [isGuest, activePage]);
+
+  const handleGuestAccess = async () => {
+    try {
+      const response = await guestAPI.startGuestSession();
+      if (response.success && response.data?.user) {
+        localStorage.setItem("userId", response.data.user.id);
+        localStorage.setItem("isGuest", "true");
+        setIsGuest(true);
+        refreshAuth();
+      }
+    } catch (error) {
+      console.error("Guest login failed:", error);
+    }
+  };
 
   const handleOpenSettings = () => {
     setActivePage("settings");
@@ -135,6 +198,12 @@ export default function App() {
     }
   };
 
+  // Avoid auth flicker on hard refresh: wait for auth bootstrap before deciding which UI to show.
+  // (Guest mode is read synchronously from localStorage, so it won't flicker.)
+  if (isLoading && !isGuest) {
+    return <div className="min-h-screen bg-gray-50 dark:bg-gray-900" />;
+  }
+
   // If logged in or guest, show dashboard
   const isLoggedIn = isAuthenticated || isGuest;
   if (isLoggedIn) {
@@ -144,6 +213,7 @@ export default function App() {
           activePage={activePage}
           onNavigate={setActivePage}
           language={language}
+          isGuest={isGuest}
           isOpen={isSidebarOpen}
           onClose={() => setIsSidebarOpen(false)}
         />
@@ -161,9 +231,9 @@ export default function App() {
         <main className="px-4 pb-4 lg:px-6 lg:pb-6" style={{ paddingTop: 64 }}>
           {activePage === "home" && <DashboardPage language={language} />}
           {activePage === "practice" && <PracticeChatsPage language={language} />}
-          {activePage === "test" && <SpeakingTest language={language} />}
-          {activePage === "reports" && <Reports language={language} />}
+          {activePage === "test" && !isGuest && <SpeakingTest language={language} />}
           {activePage === "vocabulary" && <Vocabulary language={language} />}
+          {activePage === "reports" && <Reports language={language} />}
           {activePage === "settings" && (
             <SettingsPage
               language={language}
@@ -175,6 +245,18 @@ export default function App() {
           )}
           {activePage === "profile" && <ProfilePage language={language} />}
         </main>
+
+        <ResetPasswordModal
+          isOpen={showResetPasswordModal}
+          onClose={() => {
+            setShowResetPasswordModal(false);
+            clearResetTokenFromUrl();
+            setResetToken("");
+          }}
+          token={resetToken}
+          language={language}
+          onResetSuccess={handleResetPasswordSuccess}
+        />
       </div>
     );
   }
@@ -976,6 +1058,18 @@ export default function App() {
         isOpen={showForgotPasswordModal}
         onClose={() => setShowForgotPasswordModal(false)}
         language={language}
+      />
+
+      <ResetPasswordModal
+        isOpen={showResetPasswordModal}
+        onClose={() => {
+          setShowResetPasswordModal(false);
+          clearResetTokenFromUrl();
+          setResetToken("");
+        }}
+        token={resetToken}
+        language={language}
+        onResetSuccess={handleResetPasswordSuccess}
       />
     </div>
   );

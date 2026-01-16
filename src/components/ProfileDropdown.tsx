@@ -3,7 +3,6 @@ import {
   User,
   Settings,
   BarChart3,
-  BookOpen,
   LogOut,
 } from "lucide-react";
 import { authAPI, dashboardAPI } from "../services/api";
@@ -54,13 +53,13 @@ export function ProfileDropdown({
   const displayName = user?.name || "User";
   const displayEmail = user?.email || "user@example.com";
   const initials = getInitials(user?.name);
+  const avatarSrc = user?.avatarUrl;
 
   const t = {
     en: {
       profile: "Profile",
       settings: "Settings",
       reports: "Reports",
-      vocabulary: "Vocabulary",
       logout: "Logout",
       level: "Level B2",
       streak: "7 day streak",
@@ -70,7 +69,6 @@ export function ProfileDropdown({
       profile: "Profil",
       settings: "Ayarlar",
       reports: "Raporlar",
-      vocabulary: "Kelime Deposu",
       logout: "Çıkış",
       level: "Seviye B2",
       streak: "7 günlük seri",
@@ -153,16 +151,24 @@ export function ProfileDropdown({
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center gap-2 px-3 py-2 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-all"
       >
-        <div
-          className="w-5 h-5 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full flex items-center justify-center text-white"
-          style={{
-            fontFamily: "Inter, sans-serif",
-            fontWeight: 600,
-            fontSize: "12px",
-          }}
-        >
-          {initials}
-        </div>
+        {avatarSrc ? (
+          <img
+            src={avatarSrc}
+            alt={displayName}
+            className="w-5 h-5 rounded-full object-cover"
+          />
+        ) : (
+          <div
+            className="w-5 h-5 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full flex items-center justify-center text-white"
+            style={{
+              fontFamily: "Inter, sans-serif",
+              fontWeight: 600,
+              fontSize: "12px",
+            }}
+          >
+            {initials}
+          </div>
+        )}
         <div className="hidden md:block text-left">
           <div
             className="text-sm font-medium text-gray-900 dark:text-white"
@@ -181,16 +187,24 @@ export function ProfileDropdown({
           {/* Profile Header */}
           <div className="p-4 bg-gradient-to-br from-[#4A6CF7] to-purple-600 text-white">
             <div className="flex items-center gap-3 mb-3">
-              <div
-                className="w-16 h-16 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center text-white"
-                style={{
-                  fontFamily: "Inter, sans-serif",
-                  fontWeight: 700,
-                  fontSize: "24px",
-                }}
-              >
-                {initials}
-              </div>
+              {avatarSrc ? (
+                <img
+                  src={avatarSrc}
+                  alt={displayName}
+                  className="w-16 h-16 rounded-full object-cover"
+                />
+              ) : (
+                <div
+                  className="w-16 h-16 bg-white/20 backdrop-blur-sm rounded-full flex items-center justify-center text-white"
+                  style={{
+                    fontFamily: "Inter, sans-serif",
+                    fontWeight: 700,
+                    fontSize: "24px",
+                  }}
+                >
+                  {initials}
+                </div>
+              )}
               <div className="flex-1">
                 <h3
                   className="font-semibold text-lg"
@@ -202,43 +216,16 @@ export function ProfileDropdown({
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-sm">
-              <div className="px-3 py-1 bg-white/20 backdrop-blur-sm rounded-full">
-                {language === "en" ? `Level ${stats.currentLevel}` : `Seviye ${stats.currentLevel}`}
-              </div>
-              <div className="flex items-center gap-1 px-3 py-1 bg-white/20 backdrop-blur-sm rounded-full">
-                <span>🔥</span>
-                <span>
-                  {stats.currentStreak} {language === "en" ? "day streak" : "günlük seri"}
-                </span>
-              </div>
-            </div>
           </div>
 
           {/* Stats */}
-          <div className="grid grid-cols-3 gap-2 p-3 border-b border-gray-200 dark:border-gray-700">
-            <div className="text-center">
+          <div className="p-3 border-b border-gray-200 dark:border-gray-700">
+            <div className="flex items-center gap-2">
               <div className="text-xl font-bold text-[#4A6CF7] dark:text-[#6B8EF8]">
                 {isLoading ? "..." : stats.sessionsCompleted}
               </div>
               <div className="text-xs text-gray-600 dark:text-gray-400">
                 {language === "en" ? "Sessions" : "Oturum"}
-              </div>
-            </div>
-            <div className="text-center">
-              <div className="text-xl font-bold text-purple-600 dark:text-purple-400">
-                {isLoading ? "..." : `${Math.round(stats.practiceTime / 60)}h`}
-              </div>
-              <div className="text-xs text-gray-600 dark:text-gray-400">
-                {language === "en" ? "Hours" : "Saat"}
-              </div>
-            </div>
-            <div className="text-center">
-              <div className="text-xl font-bold text-green-600 dark:text-green-400">
-                {isLoading ? "..." : `${Math.round(stats.averageScore)}%`}
-              </div>
-              <div className="text-xs text-gray-600 dark:text-gray-400">
-                {language === "en" ? "Score" : "Puan"}
               </div>
             </div>
           </div>
@@ -261,15 +248,6 @@ export function ProfileDropdown({
             >
               <BarChart3 className="w-5 h-5" />
               {content.reports}
-            </button>
-
-            <button
-              onClick={() => handleNavigate("vocabulary")}
-              className="w-full flex items-center gap-3 px-3 py-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-all text-left"
-              style={{ fontFamily: "Inter, sans-serif", fontSize: "14px" }}
-            >
-              <BookOpen className="w-5 h-5" />
-              {content.vocabulary}
             </button>
 
             <button

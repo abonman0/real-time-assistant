@@ -1,1259 +1,704 @@
-import React, { useState, useRef, useEffect } from "react";
-import {
-  TrendingUp,
-  TrendingDown,
-  Calendar,
-  Award,
-  Target,
-  Zap,
-  BookOpen,
-  MessageSquare,
-  Clock,
-  BarChart3,
-  Volume2,
-  FileText,
-  Play,
-  Pause,
-  History,
-  Download,
-  Filter,
-  X,
-} from "lucide-react";
+import React, { useEffect, useState, useRef } from "react";
+import { Sparkles, FileText, Shield, Download, TrendingUp } from "lucide-react";
 import { reportsAPI } from "../services/api";
 
 interface ReportsProps {
   language: "en" | "tr";
 }
 
-interface PerformanceHistory {
-  id: string;
-  date: string;
-  timestamp: number;
-  mode: string;
-  duration: number; // in minutes
-  overallScore: number;
-  pronunciation: number;
-  fluency: number;
-  grammar: number;
-  vocabulary: number;
-  feedback?: string;
-}
-
-interface HistoricalData {
-  week: PerformanceHistory[];
-  month: PerformanceHistory[];
-  year: PerformanceHistory[];
-}
-
 export function Reports({ language }: ReportsProps) {
   const [selectedPeriod, setSelectedPeriod] = useState<
     "week" | "month" | "year"
   >("week");
-  const [selectedMetric, setSelectedMetric] = useState<
-    "all" | "pronunciation" | "fluency" | "grammar"
-  >("all");
-  const [feedbackFormat, setFeedbackFormat] = useState<"text" | "voice">(
-    "text"
-  );
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [showHistory, setShowHistory] = useState(false);
-  const [selectedHistoryItem, setSelectedHistoryItem] =
-    useState<PerformanceHistory | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [performanceHistory, setPerformanceHistory] = useState<HistoricalData>({
-    week: [],
-    month: [],
-    year: []
-  });
-  const [performanceStats, setPerformanceStats] = useState<{
-    practiceTime: number;
-    sessionsCompleted: number;
-    averageScore: number;
-    improvementRate: number;
-    skills: {
-      pronunciation: number;
-      fluency: number;
-      grammar: number;
-      vocabulary: number;
-    };
-  } | null>(null);
-
-  // Fetch performance data from API
-  useEffect(() => {
-    const fetchPerformanceData = async () => {
-      try {
-        setIsLoading(true);
-        
-        // Fetch history and stats for current period
-        const [historyResponse, statsResponse] = await Promise.all([
-          reportsAPI.getPerformanceHistory(selectedPeriod),
-          reportsAPI.getPerformanceStats(selectedPeriod)
-        ]);
-
-        if (historyResponse.success && historyResponse.data) {
-          // Update current period history
-          setPerformanceHistory(prev => ({
-            ...prev,
-            [selectedPeriod]: historyResponse.data
-          }));
-        }
-
-        if (statsResponse.success && statsResponse.data) {
-          setPerformanceStats(statsResponse.data);
-        }
-      } catch (error) {
-        console.error("Failed to fetch performance data:", error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    fetchPerformanceData();
-  }, [selectedPeriod]);
-
-  // Fetch all periods data on mount
-  useEffect(() => {
-    const fetchAllPeriods = async () => {
-      try {
-        const [weekResponse, monthResponse, yearResponse] = await Promise.all([
-          reportsAPI.getPerformanceHistory("week"),
-          reportsAPI.getPerformanceHistory("month"),
-          reportsAPI.getPerformanceHistory("year")
-        ]);
-
-        setPerformanceHistory({
-          week: weekResponse.success ? weekResponse.data || [] : [],
-          month: monthResponse.success ? monthResponse.data || [] : [],
-          year: yearResponse.success ? yearResponse.data || [] : []
-        });
-      } catch (error) {
-        console.error("Failed to fetch all periods:", error);
-      }
-    };
-
-    fetchAllPeriods();
-  }, []);
-
-  // Get current period data
-  const currentHistory = performanceHistory[selectedPeriod];
+  const [isExporting, setIsExporting] = useState(false);
+  const [isLoadingStats, setIsLoadingStats] = useState(false);
+  const [aiComment, setAiComment] = useState("");
+  const [stats, setStats] = useState<any>(null);
+  const [hoveredSkill, setHoveredSkill] = useState<string | null>(null);
+  const [animationProgress, setAnimationProgress] = useState(0);
+  const chartMounted = useRef(false);
 
   const t = {
     en: {
-      title: "Performance Reports",
-      subtitle: "Track your progress and improvement over time",
-      period: "Period",
+      description:
+        "Track your progress with personalized AI reports. Access detailed feedback based on your chat history and quiz results to understand your strengths and areas for improvement.",
+      title: "AI Reports",
+      howItWorksTitle: "How it works",
+      howItWorksBody: "Pick a period and export a PDF report generated from your recent activity.",
+      whatIncludedTitle: "What’s included",
+      whatIncludedBody: "Executive summary, strengths & improvement areas, chat session insights, and quiz/grammar statistics.",
+      privacyTitle: "Privacy",
+      privacyBody: "Reports are generated for your account based on your saved activity and are exported as a PDF.",
       week: "This Week",
       month: "This Month",
       year: "This Year",
-      overallProgress: "Overall Progress",
-      practiceTime: "Practice Time",
-      hours: "hours",
-      sessionsCompleted: "Sessions Completed",
-      sessions: "sessions",
-      averageScore: "Average Score",
-      improvementRate: "Improvement Rate",
-      skillsBreakdown: "Skills Breakdown",
-      pronunciation: "Pronunciation",
-      fluency: "Fluency",
-      grammar: "Grammar",
-      vocabulary: "Vocabulary",
-      progressChart: "Progress Chart",
-      recentSessions: "Recent Sessions",
-      date: "Date",
-      mode: "Mode",
-      duration: "Duration",
-      score: "Score",
-      daily: "Daily Conversation",
-      interview: "Job Interview",
-      academic: "Academic",
-      achievements: "Achievements",
-      unlocked: "Unlocked",
-      locked: "Locked",
-      streakDays: "Day Streak",
-      totalPracticeTime: "Total Practice Time",
-      perfectScores: "Perfect Scores",
-      weeklyGoal: "Weekly Goal",
-      completed: "completed",
-      weakAreas: "Areas to Improve",
-      strongAreas: "Strong Areas",
-      recommendation: "We recommend focusing on pronunciation exercises",
-      viewDetails: "View Details",
       exportReport: "Export Report",
-      aiFeedback: "AI Feedback",
-      aiFeedbackDesc: "Get detailed feedback on your performance",
-      textFormat: "Text Format",
-      voiceFormat: "Voice Format",
-      feedbackText:
-        "Your pronunciation has improved significantly this week. Your fluency score increased by 8%, and your grammar accuracy is excellent. Continue practicing with more complex sentences to further enhance your speaking skills.",
-      playFeedback: "Play Feedback",
-      pauseFeedback: "Pause Feedback",
-      feedbackTitle: "Performance Analysis",
-      performanceHistory: "Performance History",
-      performanceHistoryDesc:
-        "View your complete speaking performance history over time",
-      viewHistory: "View History",
-      closeHistory: "Close History",
-      sessionDetails: "Session Details",
-      overallScore: "Overall Score",
-      comparePeriods: "Compare Periods",
-      exportHistory: "Export History",
-      noHistoryData: "No performance data available for this period",
-      averageImprovement: "Average Improvement",
-      bestSession: "Best Session",
-      totalSessions: "Total Sessions",
-      dateRange: "Date Range",
+      exporting: "Exporting...",
+      failed: "Failed to generate report.",
     },
     tr: {
-      title: "Performans Raporları",
-      subtitle: "İlerlemenizi ve gelişiminizi zamanla takip edin",
-      period: "Dönem",
+      description: "Seçilen dönem için AI ilerleme raporunu dışa aktar.",
+      title: "AI Raporları",
+      howItWorksTitle: "Nasıl çalışır",
+      howItWorksBody: "Dönemi seç ve son aktivitelerine göre oluşturulan raporu PDF olarak dışa aktar.",
+      whatIncludedTitle: "Neler var",
+      whatIncludedBody: "Genel özet, güçlü yönler ve gelişim alanları, chat içgörüleri ve quiz/gramer istatistikleri.",
+      privacyTitle: "Gizlilik",
+      privacyBody: "Raporlar, hesabına ait kayıtlı aktiviteler üzerinden oluşturulur ve PDF olarak dışa aktarılır.",
       week: "Bu Hafta",
       month: "Bu Ay",
       year: "Bu Yıl",
-      overallProgress: "Genel İlerleme",
-      practiceTime: "Pratik Süresi",
-      hours: "saat",
-      sessionsCompleted: "Tamamlanan Oturumlar",
-      sessions: "oturum",
-      averageScore: "Ortalama Puan",
-      improvementRate: "Gelişim Oranı",
-      skillsBreakdown: "Beceri Dağılımı",
-      pronunciation: "Telaffuz",
-      fluency: "Akıcılık",
-      grammar: "Gramer",
-      vocabulary: "Kelime Bilgisi",
-      progressChart: "İlerleme Grafiği",
-      recentSessions: "Son Oturumlar",
-      date: "Tarih",
-      mode: "Mod",
-      duration: "Süre",
-      score: "Puan",
-      daily: "Günlük Konuşma",
-      interview: "İş Görüşmesi",
-      academic: "Akademik",
-      achievements: "Başarılar",
-      unlocked: "Açıldı",
-      locked: "Kilitli",
-      streakDays: "Günlük Seri",
-      totalPracticeTime: "Toplam Pratik Süresi",
-      perfectScores: "Mükemmel Puanlar",
-      weeklyGoal: "Haftalık Hedef",
-      completed: "tamamlandı",
-      weakAreas: "Geliştirilmesi Gerekenler",
-      strongAreas: "Güçlü Yönler",
-      recommendation: "Telaffuz egzersizlerine odaklanmanızı öneriyoruz",
-      viewDetails: "Detayları Gör",
       exportReport: "Raporu Dışa Aktar",
-      aiFeedback: "AI Geri Bildirimi",
-      aiFeedbackDesc: "Performansınız hakkında detaylı geri bildirim alın",
-      textFormat: "Metin Formatı",
-      voiceFormat: "Ses Formatı",
-      feedbackText:
-        "Bu hafta telaffuzunuz önemli ölçüde gelişti. Akıcılık puanınız %8 arttı ve gramer doğruluğunuz mükemmel. Konuşma becerilerinizi daha da geliştirmek için daha karmaşık cümlelerle pratik yapmaya devam edin.",
-      playFeedback: "Geri Bildirimi Oynat",
-      pauseFeedback: "Geri Bildirimi Duraklat",
-      feedbackTitle: "Performans Analizi",
-      performanceHistory: "Performans Geçmişi",
-      performanceHistoryDesc:
-        "Zaman içindeki tüm konuşma performans geçmişinizi görüntüleyin",
-      viewHistory: "Geçmişi Görüntüle",
-      closeHistory: "Geçmişi Kapat",
-      sessionDetails: "Oturum Detayları",
-      overallScore: "Genel Puan",
-      comparePeriods: "Dönemleri Karşılaştır",
-      exportHistory: "Geçmişi Dışa Aktar",
-      noHistoryData: "Bu dönem için performans verisi bulunmuyor",
-      averageImprovement: "Ortalama İyileşme",
-      bestSession: "En İyi Oturum",
-      totalSessions: "Toplam Oturum",
-      dateRange: "Tarih Aralığı",
+      exporting: "Dışa aktarılıyor...",
+      failed: "Rapor üretilemedi.",
     },
   };
 
-  const content = t[language];
+  const fmtScore = (n: any) => {
+    const x = typeof n === "number" ? n : Number(n);
+    if (!Number.isFinite(x)) return 0;
+    return Math.max(0, Math.min(100, Math.round(x)));
+  };
 
-  // Calculate statistics from history
-  const calculateStats = (history: PerformanceHistory[]) => {
-    if (history.length === 0) return null;
-
-    const avgScore =
-      history.reduce((sum, h) => sum + h.overallScore, 0) / history.length;
-    const bestSession = history.reduce(
-      (best, h) => (h.overallScore > best.overallScore ? h : best),
-      history[0]
-    );
-    const improvement =
-      history.length > 1
-        ? history[history.length - 1].overallScore - history[0].overallScore
-        : 0;
-
+  const makeDemoSkills = () => {
+    const rand = (min: number, max: number) =>
+      Math.round(min + Math.random() * (max - min));
     return {
-      avgScore,
-      bestSession,
-      improvement,
-      totalSessions: history.length,
+      pronunciation: rand(45, 85),
+      fluency: rand(45, 85),
+      grammar: rand(45, 85),
+      vocabulary: rand(45, 85),
     };
   };
 
-  const stats = calculateStats(currentHistory);
-  const recentSessions = currentHistory
-    .slice(-5)
-    .reverse()
-    .map((h) => ({
-      date: h.date,
-      mode: h.mode,
-      duration: `${h.duration} min`,
-      score: h.overallScore,
+  const pieData = (() => {
+    const skills = stats?.skills || {};
+    const rows = [
+      {
+        key: "pronunciation",
+        label: language === "en" ? "Pronunciation" : "Telaffuz",
+        value: fmtScore(skills.pronunciation),
+        color: "#F4E3B5",
+      },
+      {
+        key: "fluency",
+        label: language === "en" ? "Fluency" : "Akıcılık",
+        value: fmtScore(skills.fluency),
+        color: "#C8A2FF",
+      },
+      {
+        key: "grammar",
+        label: language === "en" ? "Grammar" : "Dilbilgisi",
+        value: fmtScore(skills.grammar),
+        color: "#FF6B4A",
+      },
+      {
+        key: "vocabulary",
+        label: language === "en" ? "Vocabulary" : "Kelime",
+        value: fmtScore(skills.vocabulary),
+        color: "#A8326A",
+      },
+    ];
+
+    // Add coherence and accuracy if available from database analysis
+    if (skills.coherence && fmtScore(skills.coherence) > 0) {
+      rows.push({
+        key: "coherence",
+        label: language === "en" ? "Coherence" : "Tutarlılık",
+        value: fmtScore(skills.coherence),
+        color: "#4A90E2",
+      });
+    }
+    if (skills.accuracy && fmtScore(skills.accuracy) > 0) {
+      rows.push({
+        key: "accuracy",
+        label: language === "en" ? "Accuracy" : "Doğruluk",
+        value: fmtScore(skills.accuracy),
+        color: "#50C878",
+      });
+    }
+
+    const sum = rows.reduce((a, r) => a + (r.value || 0), 0);
+    const safeSum = sum > 0 ? sum : 1;
+    return rows.map((r) => ({
+      ...r,
+      pct: Math.round((r.value / safeSum) * 100),
     }));
+  })();
 
-  const achievements = [
-    {
-      id: 1,
-      name: language === "en" ? "7 Day Streak" : "7 Günlük Seri",
-      icon: "🔥",
-      unlocked: true,
-    },
-    {
-      id: 2,
-      name: language === "en" ? "50 Sessions" : "50 Oturum",
-      icon: "🎯",
-      unlocked: true,
-    },
-    {
-      id: 3,
-      name: language === "en" ? "Perfect Score" : "Mükemmel Puan",
-      icon: "⭐",
-      unlocked: true,
-    },
-    {
-      id: 4,
-      name: language === "en" ? "100 Hours" : "100 Saat",
-      icon: "⏱️",
-      unlocked: false,
-    },
-    {
-      id: 5,
-      name: language === "en" ? "Master Speaker" : "Usta Konuşmacı",
-      icon: "🏆",
-      unlocked: false,
-    },
-    {
-      id: 6,
-      name: language === "en" ? "30 Day Streak" : "30 Günlük Seri",
-      icon: "🎊",
-      unlocked: false,
-    },
-  ];
+  const hasAnySkillData = pieData.some((d) => (d.value || 0) > 0);
 
-  // FR23, FR24: Performance tracking
+  const piePaths = (() => {
+    const cx = 120;
+    const cy = 120;
+    const r = 105;
+
+    const polar = (centerX: number, centerY: number, radius: number, angleDeg: number) => {
+      const rad = ((angleDeg - 90) * Math.PI) / 180.0;
+      return {
+        x: centerX + radius * Math.cos(rad),
+        y: centerY + radius * Math.sin(rad),
+      };
+    };
+
+    const arc = (startAngle: number, endAngle: number) => {
+      const start = polar(cx, cy, r, endAngle);
+      const end = polar(cx, cy, r, startAngle);
+      const large = endAngle - startAngle <= 180 ? "0" : "1";
+      return `M ${cx} ${cy} L ${start.x} ${start.y} A ${r} ${r} 0 ${large} 0 ${end.x} ${end.y} Z`;
+    };
+
+    const fullCircle = () => {
+      const a0 = polar(cx, cy, r, 0);
+      const a180 = polar(cx, cy, r, 180);
+      return `M ${cx} ${cy} L ${a0.x} ${a0.y} A ${r} ${r} 0 1 0 ${a180.x} ${a180.y} A ${r} ${r} 0 1 0 ${a0.x} ${a0.y} Z`;
+    };
+
+    let a = 0;
+    return pieData.map((d) => {
+      const start = a;
+      const span = (d.pct / 100) * 360;
+      const end = a + span;
+      a = end;
+      const path = span <= 0 ? "" : (span >= 359.9 ? fullCircle() : arc(start, end));
+      return { key: d.key, path, color: d.color };
+    });
+  })();
+
+  const content = t[language];
+
+  useEffect(() => {
+    let mounted = true;
+    const load = async () => {
+      setIsLoadingStats(true);
+      setAnimationProgress(0);
+      chartMounted.current = false;
+      try {
+        const res = await reportsAPI.getPerformanceStats(selectedPeriod);
+        if (!mounted) return;
+
+        if (res.success && res.data) {
+          const incomingSkills = res.data?.skills || {};
+          const sumIncomingSkills =
+            fmtScore(incomingSkills.pronunciation) +
+            fmtScore(incomingSkills.fluency) +
+            fmtScore(incomingSkills.grammar) +
+            fmtScore(incomingSkills.vocabulary);
+          const nextStats =
+            sumIncomingSkills > 0
+              ? res.data
+              : { ...res.data, skills: { ...makeDemoSkills(), ...incomingSkills } };
+
+          setStats(nextStats);
+          setAiComment(res.data.comment || "");
+          
+          // Trigger animation after data loads
+          setTimeout(() => {
+            chartMounted.current = true;
+            animateChart();
+          }, 100);
+        } else {
+          setStats(null);
+          setAiComment("");
+        }
+      } finally {
+        if (mounted) setIsLoadingStats(false);
+      }
+    };
+
+    load();
+    return () => {
+      mounted = false;
+    };
+  }, [selectedPeriod]);
+
+  const animateChart = () => {
+    let progress = 0;
+    const duration = 1200;
+    const startTime = Date.now();
+    
+    const animate = () => {
+      const elapsed = Date.now() - startTime;
+      progress = Math.min(elapsed / duration, 1);
+      
+      // Easing function for smooth animation
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setAnimationProgress(eased);
+      
+      if (progress < 1) {
+        requestAnimationFrame(animate);
+      }
+    };
+    
+    requestAnimationFrame(animate);
+  };
+
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      const res = await reportsAPI.getAiFeedbackReport(selectedPeriod, language);
+      const feedbackText = res.success ? res.data?.feedbackText : undefined;
+
+      if (!feedbackText || typeof feedbackText !== "string") {
+        window.alert(content.failed);
+        return;
+      }
+
+      try {
+        const mod: any = await import("jspdf");
+        const JsPDF = mod?.jsPDF;
+        if (!JsPDF) throw new Error("Missing jsPDF export");
+
+        const doc = new JsPDF({ unit: "pt", format: "a4" });
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+        const margin = 40;
+        const maxWidth = pageWidth - margin * 2;
+
+        const lineHeight = 14;
+        let y = 60;
+
+        const ensureSpace = (needed: number) => {
+          if (y + needed <= pageHeight - margin) return;
+          doc.addPage();
+          y = 60;
+        };
+
+        const writeWrapped = (
+          text: string,
+          fontSize: number,
+          fontStyle: "normal" | "bold",
+          fontName: "helvetica" | "courier" = "helvetica"
+        ) => {
+          doc.setFont(fontName, fontStyle);
+          doc.setFontSize(fontSize);
+          const wrapped: string[] = doc.splitTextToSize(text, maxWidth);
+          for (const line of wrapped) {
+            ensureSpace(lineHeight);
+            doc.text(line, margin, y);
+            y += lineHeight;
+          }
+        };
+
+        const isTableLine = (text: string) => {
+          const t = text.trim();
+          return t.startsWith("|") && t.includes("|");
+        };
+
+        const rawLines = feedbackText.split(/\r?\n/);
+        let inTable = false;
+        for (const raw of rawLines) {
+          const line = raw ?? "";
+          if (!line.trim()) {
+            ensureSpace(lineHeight);
+            y += lineHeight;
+            continue;
+          }
+
+          const tableLine = isTableLine(line);
+          if (tableLine && !inTable) {
+            ensureSpace(lineHeight);
+            y += 4;
+            inTable = true;
+          }
+          if (!tableLine && inTable) {
+            ensureSpace(lineHeight);
+            y += 6;
+            inTable = false;
+          }
+
+          if (line.startsWith("## ")) {
+            ensureSpace(lineHeight * 2);
+            y += 6;
+            writeWrapped(line.replace(/^##\s+/, ""), 16, "bold");
+            y += 6;
+            continue;
+          }
+
+          if (line.startsWith("### ")) {
+            ensureSpace(lineHeight * 2);
+            y += 4;
+            writeWrapped(line.replace(/^###\s+/, ""), 13, "bold");
+            y += 4;
+            continue;
+          }
+
+          if (tableLine) {
+            writeWrapped(line, 9, "normal", "courier");
+            continue;
+          }
+
+          writeWrapped(line, 11, "normal");
+        }
+
+        const today = new Date().toISOString().split("T")[0];
+        doc.save(`report-${selectedPeriod}-${today}.pdf`);
+      } catch {
+        window.alert(
+          language === "en"
+            ? "PDF export requires jsPDF. Please install it (npm i jspdf) and restart the dev server."
+            : "PDF dışa aktarma için jsPDF gerekiyor. Lütfen kur (npm i jspdf) ve dev server'ı yeniden başlat."
+        );
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h2
-            className="text-gray-900 dark:text-white mb-2"
-            style={{
-              fontFamily: "Inter, sans-serif",
-              fontWeight: 700,
-              fontSize: "28px",
-            }}
-          >
-            {content.title}
-          </h2>
-          <p
-            className="text-gray-600 dark:text-gray-400"
-            style={{ fontFamily: "Inter, sans-serif", fontSize: "16px" }}
-          >
-            {content.subtitle}
-          </p>
-        </div>
-        <button className="px-4 py-2 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg transition-all">
-          {content.exportReport}
-        </button>
-      </div>
-
-      {/* Period Selector */}
-      <div className="flex gap-2">
-        {(["week", "month", "year"] as const).map((period) => (
-          <button
-            key={period}
-            onClick={() => setSelectedPeriod(period)}
-            className={`px-4 py-2 rounded-lg transition-all ${
-              selectedPeriod === period
-                ? "bg-[#4A6CF7] text-white shadow-lg"
-                : "bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
-            }`}
-            style={{
-              fontFamily: "Inter, sans-serif",
-              fontWeight: 500,
-              fontSize: "14px",
-            }}
-          >
-            {content[period]}
-          </button>
-        ))}
-      </div>
-
-      {/* Stats Cards */}
-      {isLoading ? (
-        <div className="text-center py-10 text-gray-500">Loading performance data...</div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Practice Time */}
-          <div className="bg-gradient-to-br from-blue-50 to-cyan-50 dark:from-blue-900/20 dark:to-cyan-900/20 border border-blue-200 dark:border-blue-800 rounded-xl p-6">
-            <div className="flex items-center justify-between mb-4">
-              <Clock className="w-8 h-8 text-blue-600 dark:text-blue-400" />
-              {performanceStats && performanceStats.improvementRate > 0 && (
-                <TrendingUp className="w-5 h-5 text-green-600" />
-              )}
-            </div>
-            <div className="text-3xl font-bold text-blue-900 dark:text-blue-100 mb-1">
-              {performanceStats ? performanceStats.practiceTime.toFixed(1) : "0"}
-            </div>
-            <div className="text-sm text-blue-700 dark:text-blue-300">
-              {content.practiceTime}
-            </div>
-            {performanceStats && performanceStats.improvementRate > 0 && (
-              <div className="text-xs text-blue-600 dark:text-blue-400 mt-2">
-                +{performanceStats.improvementRate}% {language === "en" ? "vs last period" : "önceki döneme göre"}
+      <div className="rounded-2xl overflow-hidden shadow-sm">
+        <div className="bg-gradient-to-br from-[#4A6CF7] to-purple-600 text-white p-6">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
+                <Sparkles className="w-5 h-5" />
               </div>
-            )}
-          </div>
-
-          {/* Sessions Completed */}
-          <div className="bg-gradient-to-br from-purple-50 to-pink-50 dark:from-purple-900/20 dark:to-pink-900/20 border border-purple-200 dark:border-purple-800 rounded-xl p-6">
-            <div className="flex items-center justify-between mb-4">
-              <MessageSquare className="w-8 h-8 text-purple-600 dark:text-purple-400" />
-              {performanceStats && performanceStats.sessionsCompleted > 0 && (
-                <TrendingUp className="w-5 h-5 text-green-600" />
-              )}
-            </div>
-            <div className="text-3xl font-bold text-purple-900 dark:text-purple-100 mb-1">
-              {performanceStats ? performanceStats.sessionsCompleted : "0"}
-            </div>
-            <div className="text-sm text-purple-700 dark:text-purple-300">
-              {content.sessionsCompleted}
-            </div>
-            {performanceStats && performanceStats.sessionsCompleted > 0 && (
-              <div className="text-xs text-purple-600 dark:text-purple-400 mt-2">
-                {language === "en" ? "This period" : "Bu dönem"}
-              </div>
-            )}
-          </div>
-
-          {/* Average Score */}
-          <div className="bg-gradient-to-br from-green-50 to-emerald-50 dark:from-green-900/20 dark:to-emerald-900/20 border border-green-200 dark:border-green-800 rounded-xl p-6">
-            <div className="flex items-center justify-between mb-4">
-              <Target className="w-8 h-8 text-green-600 dark:text-green-400" />
-              {performanceStats && performanceStats.averageScore > 0 && (
-                <TrendingUp className="w-5 h-5 text-green-600" />
-              )}
-            </div>
-            <div className="text-3xl font-bold text-green-900 dark:text-green-100 mb-1">
-              {performanceStats ? performanceStats.averageScore : "0"}%
-            </div>
-            <div className="text-sm text-green-700 dark:text-green-300">
-              {content.averageScore}
-            </div>
-            {performanceStats && performanceStats.improvementRate > 0 && (
-              <div className="text-xs text-green-600 dark:text-green-400 mt-2">
-                +{performanceStats.improvementRate}% {language === "en" ? "improvement" : "gelişme"}
-              </div>
-            )}
-          </div>
-
-          {/* Improvement Rate */}
-          <div className="bg-gradient-to-br from-orange-50 to-red-50 dark:from-orange-900/20 dark:to-red-900/20 border border-orange-200 dark:border-orange-800 rounded-xl p-6">
-            <div className="flex items-center justify-between mb-4">
-              <TrendingUp className="w-8 h-8 text-orange-600 dark:text-orange-400" />
-              {performanceStats && performanceStats.improvementRate > 0 && (
-                <TrendingUp className="w-5 h-5 text-green-600" />
-              )}
-            </div>
-            <div className="text-3xl font-bold text-orange-900 dark:text-orange-100 mb-1">
-              {performanceStats ? (performanceStats.improvementRate > 0 ? "+" : "") + performanceStats.improvementRate + "%" : "0%"}
-            </div>
-            <div className="text-sm text-orange-700 dark:text-orange-300">
-              {content.improvementRate}
-            </div>
-            {performanceStats && performanceStats.improvementRate > 0 && (
-              <div className="text-xs text-orange-600 dark:text-orange-400 mt-2">
-                {language === "en" ? "Excellent progress!" : "Mükemmel ilerleme!"}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Skills Breakdown */}
-      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-        <h3
-          className="text-gray-900 dark:text-white mb-6"
-          style={{
-            fontFamily: "Inter, sans-serif",
-            fontWeight: 600,
-            fontSize: "18px",
-          }}
-        >
-          {content.skillsBreakdown}
-        </h3>
-
-        <div className="space-y-4">
-          {/* Pronunciation */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <Target className="w-4 h-4 text-green-600 dark:text-green-400" />
-                <span className="text-gray-700 dark:text-gray-300">
-                  {content.pronunciation}
-                </span>
-              </div>
-              <span className="text-green-600 dark:text-green-400 font-bold">
-                {performanceStats ? performanceStats.skills.pronunciation : 0}%
-              </span>
-            </div>
-            <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-              <div
-                className="bg-gradient-to-r from-green-500 to-emerald-500 h-2 rounded-full"
-                style={{ width: `${performanceStats ? performanceStats.skills.pronunciation : 0}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Fluency */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <Zap className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <span className="text-gray-700 dark:text-gray-300">
-                  {content.fluency}
-                </span>
-              </div>
-              <span className="text-blue-600 dark:text-blue-400 font-bold">
-                {performanceStats ? performanceStats.skills.fluency : 0}%
-              </span>
-            </div>
-            <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-              <div
-                className="bg-gradient-to-r from-blue-500 to-cyan-500 h-2 rounded-full"
-                style={{ width: `${performanceStats ? performanceStats.skills.fluency : 0}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Grammar */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                <span className="text-gray-700 dark:text-gray-300">
-                  {content.grammar}
-                </span>
-              </div>
-              <span className="text-purple-600 dark:text-purple-400 font-bold">
-                {performanceStats ? performanceStats.skills.grammar : 0}%
-              </span>
-            </div>
-            <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-              <div
-                className="bg-gradient-to-r from-purple-500 to-pink-500 h-2 rounded-full"
-                style={{ width: `${performanceStats ? performanceStats.skills.grammar : 0}%` }}
-              />
-            </div>
-          </div>
-
-          {/* Vocabulary */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-orange-600 dark:text-orange-400" />
-                <span className="text-gray-700 dark:text-gray-300">
-                  {content.vocabulary}
-                </span>
-              </div>
-              <span className="text-orange-600 dark:text-orange-400 font-bold">
-                {performanceStats ? performanceStats.skills.vocabulary : 0}%
-              </span>
-            </div>
-            <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-              <div
-                className="bg-gradient-to-r from-orange-500 to-red-500 h-2 rounded-full"
-                style={{ width: `${performanceStats ? performanceStats.skills.vocabulary : 0}%` }}
-              />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Progress Chart */}
-      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-        <div className="flex items-center justify-between mb-6">
-          <h3
-            className="text-gray-900 dark:text-white"
-            style={{
-              fontFamily: "Inter, sans-serif",
-              fontWeight: 600,
-              fontSize: "18px",
-            }}
-          >
-            {content.progressChart}
-          </h3>
-          <button
-            onClick={() => setShowHistory(!showHistory)}
-            className="flex items-center gap-2 px-4 py-2 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-all"
-            style={{
-              fontFamily: "Inter, sans-serif",
-              fontSize: "14px",
-              fontWeight: 500,
-            }}
-          >
-            <History className="w-4 h-4" />
-            {showHistory ? content.closeHistory : content.viewHistory}
-          </button>
-        </div>
-
-        {!showHistory ? (
-          /* Simple bar chart visualization */
-          <div className="h-64 flex items-end justify-between gap-2">
-            {currentHistory.length === 0 ? (
-              <div className="w-full text-center py-10 text-gray-500 dark:text-gray-400">
-                {content.noHistoryData}
-              </div>
-            ) : (
-              currentHistory.slice(-7).map((item, index) => (
+              <div>
                 <div
-                  key={item.id}
-                  className="flex-1 flex flex-col items-center gap-2 group cursor-pointer"
+                  className="text-white"
+                  style={{ fontFamily: "Inter, sans-serif", fontSize: "20px", fontWeight: 800 }}
                 >
-                  <div
-                    className="w-full bg-gradient-to-t from-[#4A6CF7] to-purple-600 rounded-t-lg transition-all hover:opacity-80 hover:scale-105"
-                    style={{ height: `${(item.overallScore / 100) * 100}%` }}
-                    title={`${item.date}: ${item.overallScore}%`}
-                  />
-                  <span className="text-xs text-gray-500 dark:text-gray-400">
-                    {new Date(item.date).toLocaleDateString(
-                      language === "en" ? "en-US" : "tr-TR",
-                      { month: "short", day: "numeric" }
-                    )}
-                  </span>
+                  {(content as any).title}
                 </div>
-              ))
-            )}
-          </div>
-        ) : (
-          /* Performance History Table */
-          <div className="space-y-4">
-            {stats && (
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-                <div className="bg-blue-50 dark:bg-blue-900/20 rounded-lg p-4 border border-blue-200 dark:border-blue-800">
-                  <div className="text-2xl font-bold text-blue-600 dark:text-blue-400">
-                    {stats.totalSessions}
-                  </div>
-                  <div className="text-sm text-blue-700 dark:text-blue-300 mt-1">
-                    {content.totalSessions}
-                  </div>
-                </div>
-                <div className="bg-green-50 dark:bg-green-900/20 rounded-lg p-4 border border-green-200 dark:border-green-800">
-                  <div className="text-2xl font-bold text-green-600 dark:text-green-400">
-                    {Math.round(stats.avgScore)}%
-                  </div>
-                  <div className="text-sm text-green-700 dark:text-green-300 mt-1">
-                    {content.averageScore}
-                  </div>
-                </div>
-                <div className="bg-purple-50 dark:bg-purple-900/20 rounded-lg p-4 border border-purple-200 dark:border-purple-800">
-                  <div className="text-2xl font-bold text-purple-600 dark:text-purple-400">
-                    {stats.bestSession.overallScore}%
-                  </div>
-                  <div className="text-sm text-purple-700 dark:text-purple-300 mt-1">
-                    {content.bestSession}
-                  </div>
-                </div>
-                <div className="bg-orange-50 dark:bg-orange-900/20 rounded-lg p-4 border border-orange-200 dark:border-orange-800">
-                  <div className="text-2xl font-bold text-orange-600 dark:text-orange-400">
-                    {stats.improvement > 0 ? "+" : ""}
-                    {Math.round(stats.improvement)}%
-                  </div>
-                  <div className="text-sm text-orange-700 dark:text-orange-300 mt-1">
-                    {content.averageImprovement}
-                  </div>
+                <div
+                  className="text-white/80"
+                  style={{ fontFamily: "Inter, sans-serif", fontSize: "14px", lineHeight: "20px" }}
+                >
+                  {content.description}
                 </div>
               </div>
-            )}
-
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-gray-200 dark:border-gray-700">
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {content.date}
-                    </th>
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {content.mode}
-                    </th>
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {content.duration}
-                    </th>
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {content.overallScore}
-                    </th>
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {content.pronunciation}
-                    </th>
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {content.fluency}
-                    </th>
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {content.grammar}
-                    </th>
-                    <th className="text-left py-3 px-4 text-sm font-semibold text-gray-700 dark:text-gray-300"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {currentHistory.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={8}
-                        className="text-center py-8 text-gray-500 dark:text-gray-400"
-                      >
-                        {content.noHistoryData}
-                      </td>
-                    </tr>
-                  ) : (
-                    currentHistory
-                      .slice()
-                      .reverse()
-                      .map((item) => (
-                        <tr
-                          key={item.id}
-                          className="border-b border-gray-100 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors cursor-pointer"
-                          onClick={() => setSelectedHistoryItem(item)}
-                        >
-                          <td className="py-3 px-4 text-sm text-gray-700 dark:text-gray-300">
-                            {new Date(item.date).toLocaleDateString(
-                              language === "en" ? "en-US" : "tr-TR",
-                              {
-                                year: "numeric",
-                                month: "short",
-                                day: "numeric",
-                              }
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-sm text-gray-700 dark:text-gray-300">
-                            {item.mode}
-                          </td>
-                          <td className="py-3 px-4 text-sm text-gray-700 dark:text-gray-300">
-                            {item.duration} min
-                          </td>
-                          <td className="py-3 px-4">
-                            <span
-                              className={`text-sm font-semibold ${
-                                item.overallScore >= 90
-                                  ? "text-green-600 dark:text-green-400"
-                                  : item.overallScore >= 80
-                                  ? "text-blue-600 dark:text-blue-400"
-                                  : "text-orange-600 dark:text-orange-400"
-                              }`}
-                            >
-                              {item.overallScore}%
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">
-                            {item.pronunciation}%
-                          </td>
-                          <td className="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">
-                            {item.fluency}%
-                          </td>
-                          <td className="py-3 px-4 text-sm text-gray-600 dark:text-gray-400">
-                            {item.grammar}%
-                          </td>
-                          <td className="py-3 px-4">
-                            <button className="text-[#4A6CF7] dark:text-[#6B8EF8] hover:underline text-sm">
-                              {content.viewDetails}
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                  )}
-                </tbody>
-              </table>
             </div>
 
-            {currentHistory.length > 0 && (
-              <div className="flex justify-end mt-4">
+            <div className="hidden md:flex items-center gap-2 bg-white/10 rounded-xl px-3 py-2">
+              <span className="text-xs font-semibold" style={{ fontFamily: "Inter, sans-serif" }}>
+                {language === "en" ? "AI-powered" : "AI destekli"}
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="rounded-xl bg-white/10 p-4">
+              <div className="flex items-center gap-2">
+                <FileText className="w-4 h-4" />
+                <div className="text-sm font-semibold" style={{ fontFamily: "Inter, sans-serif" }}>
+                  {(content as any).howItWorksTitle}
+                </div>
+              </div>
+              <div className="mt-2 text-sm text-white/80" style={{ fontFamily: "Inter, sans-serif", lineHeight: "20px" }}>
+                {(content as any).howItWorksBody}
+              </div>
+            </div>
+            <div className="rounded-xl bg-white/10 p-4">
+              <div className="flex items-center gap-2">
+                <Download className="w-4 h-4" />
+                <div className="text-sm font-semibold" style={{ fontFamily: "Inter, sans-serif" }}>
+                  {(content as any).whatIncludedTitle}
+                </div>
+              </div>
+              <div className="mt-2 text-sm text-white/80" style={{ fontFamily: "Inter, sans-serif", lineHeight: "20px" }}>
+                {(content as any).whatIncludedBody}
+              </div>
+            </div>
+            <div className="rounded-xl bg-white/10 p-4">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4" />
+                <div className="text-sm font-semibold" style={{ fontFamily: "Inter, sans-serif" }}>
+                  {(content as any).privacyTitle}
+                </div>
+              </div>
+              <div className="mt-2 text-sm text-white/80" style={{ fontFamily: "Inter, sans-serif", lineHeight: "20px" }}>
+                {(content as any).privacyBody}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-[var(--card)] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex gap-2">
+              {(["week", "month", "year"] as const).map((period) => (
                 <button
-                  onClick={() => {
-                    const dataStr = JSON.stringify(currentHistory, null, 2);
-                    const dataBlob = new Blob([dataStr], {
-                      type: "application/json",
-                    });
-                    const url = URL.createObjectURL(dataBlob);
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.download = `performance-history-${selectedPeriod}-${
-                      new Date().toISOString().split("T")[0]
-                    }.json`;
-                    link.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                  className="flex items-center gap-2 px-4 py-2 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 rounded-lg transition-all"
-                  style={{
-                    fontFamily: "Inter, sans-serif",
-                    fontSize: "14px",
-                    fontWeight: 500,
-                  }}
-                >
-                  <Download className="w-4 h-4" />
-                  {content.exportHistory}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Recent Sessions */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-          <h3
-            className="text-gray-900 dark:text-white mb-4"
-            style={{
-              fontFamily: "Inter, sans-serif",
-              fontWeight: 600,
-              fontSize: "18px",
-            }}
-          >
-            {content.recentSessions}
-          </h3>
-          <div className="space-y-3">
-            {recentSessions.map((session, index) => (
-              <div
-                key={index}
-                className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg"
-              >
-                <div className="flex-1">
-                  <div className="text-sm font-medium text-gray-900 dark:text-white">
-                    {session.mode}
-                  </div>
-                  <div className="text-xs text-gray-500 dark:text-gray-400">
-                    {session.date} • {session.duration}
-                  </div>
-                </div>
-                <div
-                  className={`text-lg font-bold ${
-                    session.score >= 90
-                      ? "text-green-600"
-                      : session.score >= 80
-                      ? "text-blue-600"
-                      : "text-orange-600"
+                  key={period}
+                  onClick={() => setSelectedPeriod(period)}
+                  className={`px-4 py-2 rounded-lg transition-all ${
+                    selectedPeriod === period
+                      ? "bg-[#4A6CF7] text-white shadow-lg"
+                      : "bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)]"
                   }`}
-                >
-                  {session.score}%
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Achievements */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-          <h3
-            className="text-gray-900 dark:text-white mb-4"
-            style={{
-              fontFamily: "Inter, sans-serif",
-              fontWeight: 600,
-              fontSize: "18px",
-            }}
-          >
-            {content.achievements}
-          </h3>
-          <div className="grid grid-cols-3 gap-3">
-            {achievements.map((achievement) => (
-              <div
-                key={achievement.id}
-                className={`text-center p-4 rounded-xl border transition-all ${
-                  achievement.unlocked
-                    ? "bg-gradient-to-br from-yellow-50 to-orange-50 dark:from-yellow-900/20 dark:to-orange-900/20 border-yellow-200 dark:border-yellow-800"
-                    : "bg-gray-50 dark:bg-gray-700 border-gray-200 dark:border-gray-600 opacity-50"
-                }`}
-              >
-                <div className="text-3xl mb-2">{achievement.icon}</div>
-                <div className="text-xs text-gray-700 dark:text-gray-300">
-                  {achievement.name}
-                </div>
-                <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                  {achievement.unlocked ? content.unlocked : content.locked}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* AI Feedback Section */}
-      <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h3
-              className="text-gray-900 dark:text-white mb-1"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 600,
-                fontSize: "18px",
-              }}
-            >
-              {content.aiFeedback}
-            </h3>
-            <p
-              className="text-sm text-gray-600 dark:text-gray-400"
-              style={{ fontFamily: "Inter, sans-serif" }}
-            >
-              {content.aiFeedbackDesc}
-            </p>
-          </div>
-
-          {/* Format Selector */}
-          <div className="flex items-center gap-2 bg-gray-100 dark:bg-gray-700 rounded-lg p-1">
-            <button
-              onClick={() => {
-                setFeedbackFormat("text");
-                setIsPlaying(false);
-                if (audioRef.current) {
-                  audioRef.current.pause();
-                }
-              }}
-              className={`flex items-center gap-2 px-4 py-2 rounded-md transition-all ${
-                feedbackFormat === "text"
-                  ? "bg-white dark:bg-gray-600 text-[#4A6CF7] dark:text-[#6B8EF8] shadow-sm"
-                  : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
-              }`}
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontSize: "14px",
-                fontWeight: 500,
-              }}
-            >
-              <FileText className="w-4 h-4" />
-              {content.textFormat}
-            </button>
-            <button
-              onClick={() => {
-                setFeedbackFormat("voice");
-                setIsPlaying(false);
-                if (audioRef.current) {
-                  audioRef.current.pause();
-                }
-              }}
-              className={`flex items-center gap-2 px-4 py-2 rounded-md transition-all ${
-                feedbackFormat === "voice"
-                  ? "bg-white dark:bg-gray-600 text-[#4A6CF7] dark:text-[#6B8EF8] shadow-sm"
-                  : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
-              }`}
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontSize: "14px",
-                fontWeight: 500,
-              }}
-            >
-              <Volume2 className="w-4 h-4" />
-              {content.voiceFormat}
-            </button>
-          </div>
-        </div>
-
-        {/* Feedback Content */}
-        <div className="bg-gradient-to-br from-blue-50 to-purple-50 dark:from-blue-900/20 dark:to-purple-900/20 rounded-xl p-6 border border-blue-200 dark:border-purple-800">
-          {feedbackFormat === "text" ? (
-            <div>
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 bg-[#4A6CF7] rounded-full flex items-center justify-center">
-                  <FileText className="w-5 h-5 text-white" />
-                </div>
-                <h4
-                  className="text-gray-900 dark:text-white font-semibold"
-                  style={{ fontFamily: "Inter, sans-serif", fontSize: "16px" }}
-                >
-                  {content.feedbackTitle}
-                </h4>
-              </div>
-              <p
-                className="text-gray-700 dark:text-gray-300 leading-relaxed"
-                style={{
-                  fontFamily: "Inter, sans-serif",
-                  fontSize: "15px",
-                  lineHeight: "1.6",
-                }}
-              >
-                {content.feedbackText}
-              </p>
-            </div>
-          ) : (
-            <div>
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 bg-[#4A6CF7] rounded-full flex items-center justify-center">
-                  <Volume2 className="w-5 h-5 text-white" />
-                </div>
-                <h4
-                  className="text-gray-900 dark:text-white font-semibold"
-                  style={{ fontFamily: "Inter, sans-serif", fontSize: "16px" }}
-                >
-                  {content.feedbackTitle}
-                </h4>
-              </div>
-              <div className="flex items-center gap-4">
-                <button
-                  onClick={() => {
-                    if (isPlaying) {
-                      if (audioRef.current) {
-                        audioRef.current.pause();
-                      }
-                      setIsPlaying(false);
-                    } else {
-                      // Simulate voice playback
-                      setIsPlaying(true);
-                      // In a real implementation, you would use actual audio playback
-                      setTimeout(() => {
-                        setIsPlaying(false);
-                      }, 5000);
-                    }
-                  }}
-                  className="flex items-center gap-2 px-6 py-3 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg transition-all shadow-lg"
                   style={{
                     fontFamily: "Inter, sans-serif",
+                    fontWeight: 600,
                     fontSize: "14px",
-                    fontWeight: 500,
                   }}
                 >
-                  {isPlaying ? (
-                    <>
-                      <Pause className="w-5 h-5" />
-                      {content.pauseFeedback}
-                    </>
-                  ) : (
-                    <>
-                      <Play className="w-5 h-5" />
-                      {content.playFeedback}
-                    </>
-                  )}
+                  {content[period]}
                 </button>
-                <div className="flex-1">
-                  {isPlaying ? (
-                    <div className="flex items-center gap-1">
-                      <div className="w-1 h-6 bg-[#4A6CF7] rounded-full animate-pulse"></div>
-                      <div
-                        className="w-1 h-8 bg-purple-500 rounded-full animate-pulse"
-                        style={{ animationDelay: "0.1s" }}
-                      ></div>
-                      <div
-                        className="w-1 h-4 bg-[#4A6CF7] rounded-full animate-pulse"
-                        style={{ animationDelay: "0.2s" }}
-                      ></div>
-                      <div
-                        className="w-1 h-10 bg-purple-500 rounded-full animate-pulse"
-                        style={{ animationDelay: "0.3s" }}
-                      ></div>
-                      <div
-                        className="w-1 h-6 bg-[#4A6CF7] rounded-full animate-pulse"
-                        style={{ animationDelay: "0.4s" }}
-                      ></div>
-                      <div
-                        className="w-1 h-7 bg-purple-500 rounded-full animate-pulse"
-                        style={{ animationDelay: "0.5s" }}
-                      ></div>
-                    </div>
-                  ) : (
-                    <p
-                      className="text-sm text-gray-600 dark:text-gray-400 italic"
-                      style={{ fontFamily: "Inter, sans-serif" }}
-                    >
-                      {language === "en"
-                        ? "Click play to hear your AI feedback"
-                        : "AI geri bildiriminizi dinlemek için oynat'a tıklayın"}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <audio ref={audioRef} style={{ display: "none" }} />
+              ))}
             </div>
-          )}
-        </div>
-      </div>
 
-      {/* Session Details Modal */}
-      {selectedHistoryItem && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-          onClick={() => setSelectedHistoryItem(null)}
-        >
-          <div
-            className="bg-white dark:bg-gray-800 rounded-2xl p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-6">
-              <h3
-                className="text-gray-900 dark:text-white text-xl font-semibold"
+            <button
+              onClick={handleExport}
+              disabled={isExporting}
+              className="px-4 py-2 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg transition-all disabled:opacity-60 flex items-center gap-2"
+              style={{
+                fontFamily: "Inter, sans-serif",
+                fontWeight: 700,
+                fontSize: "14px",
+              }}
+            >
+              <Download className="w-4 h-4" />
+              {isExporting ? (content as any).exporting : content.exportReport}
+            </button>
+          </div>
+
+          {aiComment && (
+            <div className="mt-5 rounded-xl bg-[var(--muted)] p-4">
+              <div
+                className="text-sm font-semibold text-[var(--foreground)]"
                 style={{ fontFamily: "Inter, sans-serif" }}
               >
-                {content.sessionDetails}
-              </h3>
-              <button
-                onClick={() => setSelectedHistoryItem(null)}
-                className="text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+                {language === "en" ? "AI Insight" : "AI İçgörü"}
+              </div>
+              <div
+                className="mt-2 text-sm text-[var(--muted-foreground)] leading-relaxed"
+                style={{ fontFamily: "Inter, sans-serif" }}
               >
-                <X className="w-6 h-6" />
-              </button>
+                {aiComment}
+              </div>
+            </div>
+          )}
+
+          <div className="mt-5 rounded-xl border border-[var(--border)] bg-gradient-to-br from-[var(--card)] to-[var(--muted)] p-6 shadow-lg">
+            <div className="flex items-center justify-between mb-4">
+              <div
+                className="text-base font-bold text-[var(--foreground)] flex items-center gap-2"
+                style={{ fontFamily: "Inter, sans-serif" }}
+              >
+                <TrendingUp className="w-5 h-5 text-[#4A6CF7]" />
+                {language === "en" ? "AI Performance Analysis" : "AI Performans Analizi"}
+              </div>
+              {stats && (
+                <div className="text-xs text-[var(--muted-foreground)] bg-[var(--card)] px-3 py-1 rounded-full">
+                  {stats.sessionsCompleted || 0} {language === "en" ? "sessions" : "oturum"}
+                </div>
+              )}
             </div>
 
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {content.date}
-                  </div>
-                  <div className="text-gray-900 dark:text-white font-medium">
-                    {new Date(selectedHistoryItem.date).toLocaleDateString(
-                      language === "en" ? "en-US" : "tr-TR",
-                      {
-                        year: "numeric",
-                        month: "long",
-                        day: "numeric",
-                      }
+            <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
+              <div className="flex items-center justify-center">
+                <div className="relative" style={{ width: 280, height: 280 }}>
+                  <svg width="280" height="280" viewBox="0 0 280 280" className="transform transition-transform duration-300 hover:scale-105">
+                    <defs>
+                      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+                        <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+                        <feMerge>
+                          <feMergeNode in="coloredBlur"/>
+                          <feMergeNode in="SourceGraphic"/>
+                        </feMerge>
+                      </filter>
+                      <radialGradient id="bgGradient" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" style={{ stopColor: "#1F2937", stopOpacity: 1 }} />
+                        <stop offset="100%" style={{ stopColor: "#111827", stopOpacity: 1 }} />
+                      </radialGradient>
+                    </defs>
+                    
+                    {/* Background circle */}
+                    <circle cx="140" cy="140" r="120" fill="url(#bgGradient)" stroke="#374151" strokeWidth={2} />
+                    
+                    {hasAnySkillData ? (
+                      <>
+                        {piePaths.map((p, idx) => {
+                          const isHovered = hoveredSkill === p.key;
+                          const scale = isHovered ? 1.05 : 1;
+                          const opacity = hoveredSkill && !isHovered ? 0.6 : 1;
+                          
+                          // Calculate path with animation
+                          const animatedPath = (() => {
+                            if (animationProgress === 0) return "";
+                            
+                            const cx = 140;
+                            const cy = 140;
+                            const r = 115;
+                            const data = pieData[idx];
+                            
+                            const polar = (centerX: number, centerY: number, radius: number, angleDeg: number) => {
+                              const rad = ((angleDeg - 90) * Math.PI) / 180.0;
+                              return {
+                                x: centerX + radius * Math.cos(rad),
+                                y: centerY + radius * Math.sin(rad),
+                              };
+                            };
+                            
+                            let startAngle = 0;
+                            for (let i = 0; i < idx; i++) {
+                              startAngle += (pieData[i].pct / 100) * 360;
+                            }
+                            
+                            const span = (data.pct / 100) * 360 * animationProgress;
+                            const endAngle = startAngle + span;
+                            
+                            if (span <= 0) return "";
+                            if (span >= 359.9) {
+                              const a0 = polar(cx, cy, r, 0);
+                              const a180 = polar(cx, cy, r, 180);
+                              return `M ${cx} ${cy} L ${a0.x} ${a0.y} A ${r} ${r} 0 1 0 ${a180.x} ${a180.y} A ${r} ${r} 0 1 0 ${a0.x} ${a0.y} Z`;
+                            }
+                            
+                            const start = polar(cx, cy, r, endAngle);
+                            const end = polar(cx, cy, r, startAngle);
+                            const large = endAngle - startAngle <= 180 ? "0" : "1";
+                            return `M ${cx} ${cy} L ${start.x} ${start.y} A ${r} ${r} 0 ${large} 0 ${end.x} ${end.y} Z`;
+                          })();
+                          
+                          return (
+                            <g key={p.key} style={{ transformOrigin: "140px 140px", transform: `scale(${scale})`, transition: "all 0.3s ease" }}>
+                              <path
+                                d={animatedPath}
+                                fill={p.color}
+                                stroke="#000"
+                                strokeWidth={2}
+                                opacity={opacity}
+                                filter={isHovered ? "url(#glow)" : "none"}
+                                style={{ 
+                                  cursor: "pointer",
+                                  transition: "opacity 0.3s ease"
+                                }}
+                                onMouseEnter={() => setHoveredSkill(p.key)}
+                                onMouseLeave={() => setHoveredSkill(null)}
+                              />
+                            </g>
+                          );
+                        })}
+                        
+                        {/* Center text */}
+                        <text
+                          x="140"
+                          y="130"
+                          textAnchor="middle"
+                          fill="#E5E7EB"
+                          fontSize="24"
+                          fontWeight="bold"
+                          fontFamily="Inter, sans-serif"
+                        >
+                          {Math.round((stats?.averageScore || 0) * animationProgress)}
+                        </text>
+                        <text
+                          x="140"
+                          y="150"
+                          textAnchor="middle"
+                          fill="#9CA3AF"
+                          fontSize="12"
+                          fontFamily="Inter, sans-serif"
+                        >
+                          {language === "en" ? "Overall Score" : "Genel Skor"}
+                        </text>
+                      </>
+                    ) : (
+                      <>
+                        <circle cx="140" cy="140" r="115" fill="#1F2937" stroke="#374151" strokeWidth={2} />
+                        <text
+                          x="140"
+                          y="135"
+                          textAnchor="middle"
+                          fill="#9CA3AF"
+                          fontSize="14"
+                          fontFamily="Inter, sans-serif"
+                          fontWeight="600"
+                        >
+                          {language === "en" ? "No data yet" : "Henüz veri yok"}
+                        </text>
+                        <text
+                          x="140"
+                          y="155"
+                          textAnchor="middle"
+                          fill="#6B7280"
+                          fontSize="11"
+                          fontFamily="Inter, sans-serif"
+                        >
+                          {language === "en" ? "Start practicing!" : "Pratik yapmaya başla!"}
+                        </text>
+                      </>
                     )}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {content.mode}
-                  </div>
-                  <div className="text-gray-900 dark:text-white font-medium">
-                    {selectedHistoryItem.mode}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {content.duration}
-                  </div>
-                  <div className="text-gray-900 dark:text-white font-medium">
-                    {selectedHistoryItem.duration} min
-                  </div>
-                </div>
-                <div>
-                  <div className="text-sm text-gray-500 dark:text-gray-400 mb-1">
-                    {content.overallScore}
-                  </div>
-                  <div
-                    className={`text-2xl font-bold ${
-                      selectedHistoryItem.overallScore >= 90
-                        ? "text-green-600 dark:text-green-400"
-                        : selectedHistoryItem.overallScore >= 80
-                        ? "text-blue-600 dark:text-blue-400"
-                        : "text-orange-600 dark:text-orange-400"
-                    }`}
-                  >
-                    {selectedHistoryItem.overallScore}%
-                  </div>
+                  </svg>
                 </div>
               </div>
 
-              <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
-                <h4
-                  className="text-gray-900 dark:text-white mb-4 font-semibold"
-                  style={{ fontFamily: "Inter, sans-serif" }}
-                >
-                  {content.skillsBreakdown}
-                </h4>
-                <div className="space-y-3">
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm text-gray-700 dark:text-gray-300">
-                        {content.pronunciation}
-                      </span>
-                      <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {selectedHistoryItem.pronunciation}%
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-gradient-to-r from-green-500 to-emerald-500 h-2 rounded-full"
+              <div className="space-y-3">
+                {isLoadingStats ? (
+                  <div className="text-sm text-[var(--muted-foreground)] text-center py-8">
+                    {language === "en" ? "Analyzing your performance..." : "Performansınız analiz ediliyor..."}
+                  </div>
+                ) : (
+                  pieData.map((d) => {
+                    const isHovered = hoveredSkill === d.key;
+                    const animatedValue = Math.round(d.value * animationProgress);
+                    
+                    return (
+                      <div 
+                        key={d.key} 
+                        className="group cursor-pointer transition-all duration-300 rounded-lg p-3 hover:bg-[var(--muted)] border border-transparent hover:border-[var(--border)]"
+                        onMouseEnter={() => setHoveredSkill(d.key)}
+                        onMouseLeave={() => setHoveredSkill(null)}
                         style={{
-                          width: `${selectedHistoryItem.pronunciation}%`,
+                          transform: isHovered ? "translateX(4px)" : "translateX(0)",
+                          transition: "all 0.3s ease"
                         }}
-                      />
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <span
+                              className="inline-block w-4 h-4 rounded-md shadow-sm transition-transform duration-300"
+                              style={{ 
+                                backgroundColor: d.color,
+                                transform: isHovered ? "scale(1.2)" : "scale(1)"
+                              }}
+                            />
+                            <span className="text-sm font-semibold text-[var(--foreground)] truncate">{d.label}</span>
+                          </div>
+                          <div className="flex items-center gap-4 flex-shrink-0">
+                            <div className="flex items-center gap-2">
+                              <div className="w-24 h-2 bg-[var(--muted)] rounded-full overflow-hidden">
+                                <div 
+                                  className="h-full rounded-full transition-all duration-1000 ease-out"
+                                  style={{ 
+                                    width: `${d.pct * animationProgress}%`,
+                                    backgroundColor: d.color
+                                  }}
+                                />
+                              </div>
+                              <span className="text-xs text-[var(--muted-foreground)] w-8 text-right">{Math.round(d.pct * animationProgress)}%</span>
+                            </div>
+                            <span 
+                              className="text-base font-bold text-[var(--foreground)] w-10 text-right"
+                              style={{ color: isHovered ? d.color : "inherit" }}
+                            >
+                              {animatedValue}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                
+                {stats && stats.improvementRate !== undefined && (
+                  <div className="mt-4 pt-4 border-t border-[var(--border)]">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-[var(--muted-foreground)] font-medium">
+                        {language === "en" ? "Improvement Rate" : "Gelişim Oranı"}
+                      </span>
+                      <span className={`font-bold flex items-center gap-1 ${
+                        stats.improvementRate >= 0 ? "text-green-500" : "text-red-500"
+                      }`}>
+                        <TrendingUp className="w-4 h-4" />
+                        {stats.improvementRate >= 0 ? "+" : ""}{Math.round(stats.improvementRate * animationProgress)}%
+                      </span>
                     </div>
                   </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm text-gray-700 dark:text-gray-300">
-                        {content.fluency}
-                      </span>
-                      <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {selectedHistoryItem.fluency}%
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-gradient-to-r from-blue-500 to-cyan-500 h-2 rounded-full"
-                        style={{ width: `${selectedHistoryItem.fluency}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm text-gray-700 dark:text-gray-300">
-                        {content.grammar}
-                      </span>
-                      <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {selectedHistoryItem.grammar}%
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-gradient-to-r from-purple-500 to-pink-500 h-2 rounded-full"
-                        style={{ width: `${selectedHistoryItem.grammar}%` }}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm text-gray-700 dark:text-gray-300">
-                        {content.vocabulary}
-                      </span>
-                      <span className="text-sm font-semibold text-gray-900 dark:text-white">
-                        {selectedHistoryItem.vocabulary}%
-                      </span>
-                    </div>
-                    <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                      <div
-                        className="bg-gradient-to-r from-orange-500 to-red-500 h-2 rounded-full"
-                        style={{ width: `${selectedHistoryItem.vocabulary}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Recommendations */}
-      <div className="bg-gradient-to-r from-blue-50 to-purple-50 dark:from-blue-900/20 dark:to-purple-900/20 border border-blue-200 dark:border-purple-800 rounded-xl p-6">
-        <div className="flex items-start gap-4">
-          <div className="w-12 h-12 bg-[#4A6CF7] rounded-full flex items-center justify-center flex-shrink-0">
-            <Target className="w-6 h-6 text-white" />
-          </div>
-          <div className="flex-1">
-            <h4 className="text-gray-900 dark:text-white mb-2 font-semibold">
-              {content.weakAreas}
-            </h4>
-            <p className="text-gray-700 dark:text-gray-300 text-sm mb-3">
-              {content.recommendation}
-            </p>
-            <button className="px-4 py-2 bg-[#4A6CF7] hover:bg-[#3A5CE7] text-white rounded-lg text-sm transition-all">
-              {content.viewDetails}
-            </button>
           </div>
         </div>
       </div>

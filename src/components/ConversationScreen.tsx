@@ -17,7 +17,8 @@ import {
   Menu,
   X,
 } from "lucide-react";
-import { conversationAPI, getUserId } from "../services/api";
+import { conversationAPI, dashboardAPI, getUserId, vocabularyAPI } from "../services/api";
+import { useAuth } from "../contexts/AuthContext";
 
 interface ConversationScreenProps {
   language: "en" | "tr";
@@ -25,6 +26,7 @@ interface ConversationScreenProps {
   level?: string;
   onBack: () => void;
   sessionId?: string | null;
+  initialAccent?: "US" | "UK";
   embedded?: boolean;
   showSessionsSidebar?: boolean;
 }
@@ -49,9 +51,28 @@ export function ConversationScreen({
   level = "B1",
   onBack,
   sessionId,
+  initialAccent,
   embedded = false,
   showSessionsSidebar = true,
 }: ConversationScreenProps) {
+  const { user } = useAuth();
+  const normalizeAccent = (v: any): "US" | "UK" => {
+    return v === "UK" ? "UK" : "US";
+  };
+
+  const getInitials = (name?: string) => {
+    if (!name || typeof name !== "string") return "U";
+    const trimmed = name.trim();
+    if (!trimmed) return "U";
+    const parts = trimmed.split(" ").filter((part) => part.length > 0);
+    if (parts.length >= 2) {
+      const first = parts[0]?.[0] || "";
+      const second = parts[1]?.[0] || "";
+      return (first + second).toUpperCase() || "U";
+    }
+    return trimmed[0]?.toUpperCase() || "U";
+  };
+
   const loadSettings = () => {
     try {
       const raw = window.localStorage.getItem("conversationSettings");
@@ -89,6 +110,7 @@ export function ConversationScreen({
   ]);
   const [currentSessionId, setCurrentSessionId] = useState(sessionId || "");
   const [messages, setMessages] = useState<Message[]>([]);
+  const messagesRef = useRef<Message[]>([]);
   const [inputText, setInputText] = useState("");
   const [isRecording, setIsRecording] = useState(false);
   const [transcription, setTranscription] = useState("");
@@ -114,8 +136,14 @@ export function ConversationScreen({
   const [voiceSpeed, setVoiceSpeed] = useState<number>(
     typeof initialSettings?.voiceSpeed === "number" ? initialSettings.voiceSpeed : 1.0
   );
-  const [accent, setAccent] = useState<string>(
-    typeof initialSettings?.accent === "string" ? initialSettings.accent : "US"
+  const [accent, setAccent] = useState<"US" | "UK">(
+    normalizeAccent(
+      typeof initialAccent === "string"
+        ? initialAccent
+        : typeof initialSettings?.accent === "string"
+        ? initialSettings.accent
+        : "US"
+    )
   );
   const [micSensitivity, setMicSensitivity] = useState<number>(
     typeof initialSettings?.micSensitivity === "number"
@@ -129,22 +157,63 @@ export function ConversationScreen({
   );
 
   const [draftVoiceSpeed, setDraftVoiceSpeed] = useState<number>(voiceSpeed);
-  const [draftAccent, setDraftAccent] = useState<string>(accent);
+  const [draftAccent, setDraftAccent] = useState<"US" | "UK">(accent);
   const [draftMicSensitivity, setDraftMicSensitivity] = useState<number>(micSensitivity);
   const [draftNoiseReduction, setDraftNoiseReduction] = useState<boolean>(noiseReduction);
   const [conversationMode, setConversationMode] = useState<"free" | "guided">(
     "free"
   );
 
+  useEffect(() => {
+    if (!initialAccent) return;
+    const next = normalizeAccent(initialAccent);
+    setAccent(next);
+    setDraftAccent(next);
+  }, [initialAccent]);
+
   // Scores
-  const [pronunciationScore, setPronunciationScore] = useState(92);
-  const [fluencyScore, setFluencyScore] = useState(88);
-  const [grammarScore, setGrammarScore] = useState(90);
-  const [vocabularyScore, setVocabularyScore] = useState(86);
+  const [pronunciationScore, setPronunciationScore] = useState(0);
+  const [fluencyScore, setFluencyScore] = useState(0);
+  const [grammarScore, setGrammarScore] = useState(0);
+  const [vocabularyScore, setVocabularyScore] = useState(0);
   const [feedback, setFeedback] = useState("");
   const [analysisSpokenFeedback, setAnalysisSpokenFeedback] = useState("");
   const [isAnalysisLoading, setIsAnalysisLoading] = useState(false);
   const [isFeedbackSpeaking, setIsFeedbackSpeaking] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
+
+  const getPurposeGreeting = () => {
+    const lvl = (level || "B1").toString().toUpperCase();
+    const simple = lvl.startsWith("A1") || lvl.startsWith("A2");
+
+    if (mode === "interview") {
+      return language === "en"
+        ? (simple
+            ? "Hi! I am your interviewer. What is your name?"
+            : "Hi! I’ll be your interviewer today. Can you tell me about yourself?")
+        : (simple
+            ? "Merhaba! Ben mülakat yapan kişi olacağım. Adın ne?"
+            : "Merhaba! Bugün mülakat yapan kişi olacağım. Kendinden bahseder misin?");
+    }
+
+    if (mode === "academic") {
+      return language === "en"
+        ? (simple
+            ? "Hi! Let's practice academic English. What do you study?"
+            : "Hi! Let’s practice academic English. What subject are you studying right now?")
+        : (simple
+            ? "Merhaba! Akademik İngilizce çalışalım. Ne okuyorsun?"
+            : "Merhaba! Akademik İngilizce çalışalım. Şu an hangi konuyu çalışıyorsun?");
+    }
+
+    return language === "en"
+      ? (simple
+          ? "Hi! Let's practice English. How are you today?"
+          : "Hello! How are you today? What would you like to talk about?")
+      : (simple
+          ? "Merhaba! İngilizce pratik yapalım. Bugün nasılsın?"
+          : "Merhaba! Bugün nasılsın? Ne hakkında konuşmak istersin?");
+  };
 
   // Voice orb animation
   const [orbScale, setOrbScale] = useState(1);
@@ -157,8 +226,95 @@ export function ConversationScreen({
   const liveFinalDebounceRef = useRef<number | null>(null);
   const isLiveStoppedRef = useRef<boolean>(true);
   const isLiveTurnInFlightRef = useRef<boolean>(false);
+  const liveStartedAtMsRef = useRef<number | null>(null);
   const analysisDebounceRef = useRef<number | null>(null);
   const isAnalysisInFlightRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  const buildVocabExtractionInstruction = (lang: "en" | "tr") => {
+    const base =
+      lang === "en"
+        ? "At the end of your reply, append a VOCAB JSON block for saving to a vocabulary list."
+        : "Cevabının en sonuna, kelime listesine kaydetmek için bir VOCAB JSON bloğu ekle.";
+
+    return [
+      base,
+      "Return your normal helpful answer first.",
+      "Then append exactly this format on a new line:",
+      "[VOCAB]{\"word\":\"...\",\"definition\":\"...\",\"example\":\"...\"}[/VOCAB]",
+      "Rules:",
+      "- word: single English word or short phrase the user asked about",
+      "- definition: clear English definition (1-2 sentences)",
+      "- example: one short example sentence using the word",
+      "- Do not include markdown/code fences.",
+    ].join("\n");
+  };
+
+  const extractVocabJson = (raw: string) => {
+    const start = raw.indexOf("[VOCAB]");
+    const end = raw.indexOf("[/VOCAB]");
+    if (start === -1 || end === -1 || end <= start) return null;
+    const jsonText = raw.slice(start + "[VOCAB]".length, end).trim();
+    try {
+      const parsed = JSON.parse(jsonText);
+      const word = typeof parsed?.word === "string" ? parsed.word.trim() : "";
+      const definition = typeof parsed?.definition === "string" ? parsed.definition.trim() : "";
+      const example = typeof parsed?.example === "string" ? parsed.example.trim() : "";
+      if (!word || !definition) return null;
+      return { word, definition, example };
+    } catch {
+      return null;
+    }
+  };
+
+  const stripVocabBlock = (raw: string) => {
+    const start = raw.indexOf("[VOCAB]");
+    const end = raw.indexOf("[/VOCAB]");
+    if (start === -1 || end === -1 || end <= start) return raw;
+    return (raw.slice(0, start) + raw.slice(end + "[/VOCAB]".length)).trim();
+  };
+
+  const deriveDefinitionFromReply = (reply: string) => {
+    const text = (reply || "").replace(/\s+/g, " ").trim();
+    if (!text) return "";
+    const firstSentence = text.split(/(?<=[.!?])\s+/)[0] || text;
+    return firstSentence.trim().slice(0, 240);
+  };
+
+  const detectMeaningQuestion = (text: string) => {
+    const t = (text || "").trim();
+    if (!t) return null;
+
+    const en1 = t.match(/\bwhat\s+does\s+(.+?)\s+mean\b/i);
+    const en2 = t.match(/\bwhat\s+is\s+the\s+meaning\s+of\s+(.+?)\b\??/i);
+    const en3 = t.match(/\bwhat\s+is\s+mean\s+of\s+(.+?)\b\??/i);
+    const en4 = t.match(/\bmeaning\s+of\s+(.+?)\b\??/i);
+    const en5 = t.match(/\bdefine\s+(.+?)\b\??/i);
+    const tr1 = t.match(/\b(.+?)\s+ne\s+demek\b/i);
+    const tr2 = t.match(/\b(.+?)\s+anlam[ıi]\s+ne\b/i);
+
+    const raw = (en1?.[1] || en2?.[1] || en3?.[1] || en4?.[1] || en5?.[1] || tr1?.[1] || tr2?.[1] || "")
+      .replace(/["'”“]/g, "")
+      .replace(/[?!.,:;()\[\]{}]/g, " ")
+      .trim();
+
+    if (!raw) return null;
+    const candidate = raw.split(/\s+/).slice(0, 4).join(" ").trim();
+    return candidate || null;
+  };
+
+  const buildHistoryPayload = (items: Message[]) => {
+    return (items || [])
+      .filter((m: Message) => m.type === "user" || m.type === "ai")
+      .slice(-200)
+      .map((m: Message) => ({
+        role: m.type === "ai" ? ("assistant" as const) : ("user" as const),
+        content: m.text,
+      }));
+  };
 
   const t = {
     en: {
@@ -324,7 +480,7 @@ export function ConversationScreen({
             setMessages([{
               id: "welcome",
               type: "ai",
-              text: content.greeting,
+              text: getPurposeGreeting(),
               timestamp: new Date(),
             }]);
             console.log("✅ Yeni oturum açıldı:", response.data.sessionId);
@@ -404,76 +560,36 @@ export function ConversationScreen({
     setIsAnalysisLoading(true);
 
     try {
-      const ensuredSessionId = await ensureSessionIdForLive();
-      const candidateIds = [currentSessionId, ensuredSessionId, getUserId()].filter(
-        (v): v is string => typeof v === "string" && v.trim().length > 0
-      );
+      const sessionIdToUse = await ensureSessionIdForLive();
       const transcript = buildLearnerTranscript();
 
-      const prompt =
-        language === "en"
-          ? `You are an expert English speaking coach.
+      const response = await conversationAPI.analyzeConversation(
+        sessionIdToUse,
+        transcript,
+        language,
+        mode,
+        level
+      );
 
-Analyze ONLY the learner utterances below. Ignore any AI messages (none are provided).
-
-Important: You are analyzing text, so pronunciation is an estimate (use spelling/phonetics/typical mistakes as proxy). Fluency is an estimate based on flow, pauses, and natural phrasing.
-
-Return ONLY valid JSON (no markdown, no code fences, no extra keys) with this exact shape:
-{"scores":{"pronunciation":0,"fluency":0,"grammar":0,"vocabulary":0},"feedback":"","spoken_feedback":""}
-
-Learner utterances:
-${transcript}`
-          : `Sen uzman bir İngilizce konuşma koçusun.
-
-Aşağıdaki SADECE öğrencinin (User) cümlelerini analiz et. AI mesajlarını görmezden gel (burada yok).
-
-Önemli: Ses kaydı yok, sadece metin var. Bu yüzden telaffuz ve akıcılık tahminidir (yazım/phonetics/kalıp hataları üzerinden).
-
-SADECE geçerli JSON döndür (markdown yok, kod bloğu yok, ekstra alan yok). Format TAM olarak şu olsun:
-{"scores":{"pronunciation":0,"fluency":0,"grammar":0,"vocabulary":0},"feedback":"","spoken_feedback":""}
-
-Öğrenci cümleleri:
-${transcript}`;
-
-      let raw = "";
-      for (const id of candidateIds) {
-        const response = await conversationAPI.sendMessage(id, prompt, mode);
-        raw = (response.success && response.data?.reply ? response.data.reply : "").toString();
-        if (raw.trim()) break;
-      }
-      const jsonText = extractJsonObject(raw);
-      if (!jsonText) {
+      if (!response.success || !response.data) {
         setFeedback(
-          language === "en"
-            ? "I couldn't generate an analysis yet. Please send a few messages and try again."
-            : "Henüz analiz oluşturamadım. Birkaç mesaj gönderip tekrar deneyin."
+          response.error ||
+            (language === "en" ? "Analysis failed. Please try again." : "Analiz başarısız oldu. Lütfen tekrar deneyin.")
         );
         return;
       }
 
-      const parsed = JSON.parse(jsonText);
-      const scores = parsed?.scores || {};
-
+      const scores = response.data.scores || {};
       setPronunciationScore((prev) => clampScore(scores.pronunciation, prev));
       setFluencyScore((prev) => clampScore(scores.fluency, prev));
       setGrammarScore((prev) => clampScore(scores.grammar, prev));
       setVocabularyScore((prev) => clampScore(scores.vocabulary, prev));
 
-      if (typeof parsed?.feedback === "string") {
-        setFeedback(parsed.feedback);
+      if (typeof response.data.feedback === "string") {
+        setFeedback(response.data.feedback);
       }
-      if (typeof parsed?.spoken_feedback === "string") {
-        setAnalysisSpokenFeedback(parsed.spoken_feedback);
-      }
-      if (
-        typeof parsed?.feedback !== "string" &&
-        typeof parsed?.spoken_feedback !== "string"
-      ) {
-        setFeedback(
-          language === "en"
-            ? "Analysis generated but feedback text was missing. Please try again."
-            : "Analiz üretildi ancak geri bildirim metni eksik. Lütfen tekrar deneyin."
-        );
+      if (typeof response.data.spoken_feedback === "string") {
+        setAnalysisSpokenFeedback(response.data.spoken_feedback);
       }
     } catch (error) {
       console.error("Failed to generate analysis:", error);
@@ -490,6 +606,17 @@ ${transcript}`;
 
   const handleListenFeedback = async () => {
     try {
+      if (isFeedbackSpeaking) {
+        try {
+          window.speechSynthesis?.cancel?.();
+        } catch {
+          // ignore
+        }
+        setIsFeedbackSpeaking(false);
+        setShowFeedbackModal(false);
+        return;
+      }
+
       const hadFeedback = Boolean((analysisSpokenFeedback || feedback || "").trim());
 
       if (!hadFeedback) {
@@ -503,15 +630,9 @@ ${transcript}`;
           );
           return;
         }
-
-        alert(
-          language === "en"
-            ? "Feedback is ready. Click 'Listen to Feedback' again to hear it."
-            : "Geri bildirim hazır. Dinlemek için 'Geri Bildirimi Dinle' butonuna tekrar basın."
-        );
-        return;
       }
 
+      setShowFeedbackModal(false);
       setIsFeedbackSpeaking(true);
       try {
         await speakAiText((analysisSpokenFeedback || feedback || "").trim());
@@ -521,17 +642,28 @@ ${transcript}`;
     } catch (error) {
       console.error("Failed to speak feedback:", error);
       setIsFeedbackSpeaking(false);
+      setShowFeedbackModal(false);
     }
   };
 
+  // Track previous message count for analysis triggering
+  const prevMessageCountRef = useRef(0);
+
   useEffect(() => {
     if (!showAnalysis) return;
+    
+    const userMessageCount = messages.filter((m: any) => m.type === "user").length;
+    const isNewMessage = userMessageCount > prevMessageCountRef.current;
+    prevMessageCountRef.current = userMessageCount;
+
     if (analysisDebounceRef.current) {
       window.clearTimeout(analysisDebounceRef.current);
     }
+    
+    // Force re-analysis when new user messages arrive
     analysisDebounceRef.current = window.setTimeout(() => {
-      void requestConversationAnalysis();
-    }, 700);
+      void requestConversationAnalysis({ force: isNewMessage });
+    }, isNewMessage ? 1500 : 700);
 
     return () => {
       if (analysisDebounceRef.current) {
@@ -611,26 +743,84 @@ ${transcript}`;
 
     try {
       console.log("💬 Sending message:", { sessionId: sessionIdToUse, message: messageText });
+
+      const meaningTarget = detectMeaningQuestion(messageText);
+      const messageTextToSend = meaningTarget
+        ? `${messageText}\n\n${buildVocabExtractionInstruction(language)}`
+        : messageText;
+
+      const history = [...messages, userMessage]
+        .filter((m: Message) => m.type === "user" || m.type === "ai")
+        .slice(-200)
+        .map((m: Message) => ({
+          role: m.type === "ai" ? ("assistant" as const) : ("user" as const),
+          content: m.text,
+        }));
       
       // Send message to API
       const response = await conversationAPI.sendMessage(
         sessionIdToUse,
-        messageText,
-        mode
+        messageTextToSend,
+        mode,
+        history,
+        level
       );
 
       console.log("📨 Response received:", response);
 
       if (response.success && response.data) {
+        const rawReply =
+          response.data.reply ||
+          "I understand. Could you tell me more about that?";
+        const vocab = meaningTarget ? extractVocabJson(rawReply) : null;
+        const cleanedReply = meaningTarget ? stripVocabBlock(rawReply) : rawReply;
+
         const aiMessage: Message = {
           id: (Date.now() + 1).toString(),
           type: "ai",
-          text:
-            response.data.reply ||
-            "I understand. Could you tell me more about that?",
+          text: cleanedReply,
           timestamp: new Date(),
         };
         setMessages((prev) => [...prev, aiMessage]);
+
+        if (meaningTarget) {
+          try {
+            const payload = vocab
+              ? {
+                  word: vocab.word,
+                  definition: vocab.definition,
+                  example: vocab.example || "",
+                  learnedInSession: sessionIdToUse,
+                }
+              : {
+                  word: meaningTarget,
+                  definition: deriveDefinitionFromReply(cleanedReply),
+                  example: "",
+                  learnedInSession: sessionIdToUse,
+                };
+
+            if (!payload.definition) {
+              console.warn("[vocab] auto-add skipped (missing definition)", {
+                word: payload.word,
+                sessionId: sessionIdToUse,
+              });
+            } else {
+              const addRes = await vocabularyAPI.addWord(payload);
+              if (!addRes.success) {
+                console.warn("[vocab] auto-add failed", {
+                  word: payload.word,
+                  sessionId: sessionIdToUse,
+                  error: addRes.error,
+                });
+              }
+            }
+          } catch {
+            console.warn("[vocab] auto-add failed (exception)", {
+              word: meaningTarget,
+              sessionId: sessionIdToUse,
+            });
+          }
+        }
 
         // Update feedback if analysis is provided
         if (response.data.analysis) {
@@ -881,10 +1071,31 @@ ${transcript}`;
 
   const handleSendMessageFromTranscription = async (text: string) => {
     try {
+      const trimmed = (text || "").trim();
+      if (!trimmed) return;
+
+      const userMessage: Message = {
+        id: Date.now().toString(),
+        type: "user",
+        text: trimmed,
+        timestamp: new Date(),
+      };
+
+      setMessages((prev) => {
+        const next = [...prev, userMessage];
+        messagesRef.current = next;
+        return next;
+      });
+
+      const sessionIdToUse = await ensureSessionIdForLive();
+      const history = buildHistoryPayload([...messagesRef.current]);
+
       const response = await conversationAPI.sendMessage(
-        currentSessionId,
-        text,
-        mode
+        sessionIdToUse,
+        trimmed,
+        mode,
+        history,
+        level
       );
 
       if (response.success && response.data) {
@@ -896,7 +1107,11 @@ ${transcript}`;
             "Excellent! I'm here to help you improve. What topic would you like to discuss?",
           timestamp: new Date(),
         };
-        setMessages((prev) => [...prev, aiMessage]);
+        setMessages((prev) => {
+          const next = [...prev, aiMessage];
+          messagesRef.current = next;
+          return next;
+        });
 
         if (response.data.analysis) {
           setFeedback(response.data.analysis.feedback || "");
@@ -908,7 +1123,11 @@ ${transcript}`;
           text: "Excellent! I'm here to help you improve. What topic would you like to discuss?",
           timestamp: new Date(),
         };
-        setMessages((prev) => [...prev, aiMessage]);
+        setMessages((prev) => {
+          const next = [...prev, aiMessage];
+          messagesRef.current = next;
+          return next;
+        });
       }
     } catch (error) {
       console.error("Failed to get AI response:", error);
@@ -948,25 +1167,84 @@ ${transcript}`;
 
         synth.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang =
-          accent === "UK" ? "en-GB" : accent === "AU" ? "en-AU" : "en-US";
+        utterance.lang = accent === "UK" ? "en-GB" : "en-US";
         utterance.rate = voiceSpeed;
         utterance.onend = () => resolve();
         utterance.onerror = () => resolve();
 
-        const pickVoice = () => {
-          const voices = synth.getVoices?.() || [];
-          const target = utterance.lang.toLowerCase();
-          const voice =
-            voices.find((v) => (v.lang || "").toLowerCase() === target) ||
-            voices.find((v) => (v.lang || "").toLowerCase().startsWith("en"));
-          if (voice) utterance.voice = voice;
+        const norm = (v: any) => ((v || "") as string).toLowerCase();
+
+        const scoreVoice = (v: SpeechSynthesisVoice) => {
+          const desired = norm(utterance.lang);
+          const vLang = norm(v.lang);
+          const vName = norm(v.name);
+
+          let score = 0;
+
+          if (vLang === desired) score += 100;
+          if (vLang.startsWith(desired)) score += 95;
+          if (desired === "en-gb") {
+            if (vLang.startsWith("en-gb")) score += 60;
+            if (/(\buk\b|british|england|united kingdom|gb)/.test(vName)) score += 40;
+            if (/google uk english/.test(vName)) score += 30;
+            if (/microsoft/.test(vName)) score += 10;
+          }
+
+          if (desired === "en-us") {
+            if (vLang.startsWith("en-us")) score += 60;
+            if (/(\bus\b|american|united states)/.test(vName)) score += 20;
+          }
+
+          if (vLang.startsWith("en")) score += 5;
+          if ((v as any).localService) score += 2;
+
+          return score;
         };
 
-        pickVoice();
-        synth.onvoiceschanged = () => pickVoice();
+        const pickVoice = () => {
+          const voices = synth.getVoices?.() || [];
+          if (!voices.length) return;
 
-        synth.speak(utterance);
+          let best: SpeechSynthesisVoice | undefined;
+          let bestScore = -1;
+          for (const v of voices) {
+            const s = scoreVoice(v);
+            if (s > bestScore) {
+              bestScore = s;
+              best = v;
+            }
+          }
+          if (best) {
+            utterance.voice = best;
+            try {
+              console.log("🔊 TTS voice:", { name: best.name, lang: best.lang });
+            } catch {
+              // ignore
+            }
+          }
+        };
+
+        let tries = 0;
+        const speakWhenReady = () => {
+          const voices = synth.getVoices?.() || [];
+          if (!voices.length && tries < 10) {
+            tries += 1;
+            window.setTimeout(speakWhenReady, 50);
+            return;
+          }
+          pickVoice();
+          synth.speak(utterance);
+        };
+
+        synth.onvoiceschanged = () => {
+          try {
+            pickVoice();
+          } catch {
+            // ignore
+          }
+        };
+
+        speakWhenReady();
       } catch {
         resolve();
       }
@@ -1018,7 +1296,7 @@ ${transcript}`;
 
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = "en-US";
+    recognition.lang = accent === "UK" ? "en-GB" : "en-US";
     recognition.maxAlternatives = 1;
 
     recognition.onresult = (event: any) => {
@@ -1090,14 +1368,23 @@ ${transcript}`;
           text: finalUtterance,
           timestamp: new Date(),
         };
-        setMessages((prev) => [...prev, userMessage]);
+        setMessages((prev) => {
+          const next = [...prev, userMessage];
+          messagesRef.current = next;
+          return next;
+        });
 
         try {
           const sessionIdToUse = await ensureSessionIdForLive();
+
+          const history = buildHistoryPayload([...messagesRef.current]);
+
           const response = await conversationAPI.sendMessage(
             sessionIdToUse,
             finalUtterance,
-            mode
+            mode,
+            history,
+            level
           );
 
           const aiText =
@@ -1113,7 +1400,11 @@ ${transcript}`;
             text: aiText,
             timestamp: new Date(),
           };
-          setMessages((prev) => [...prev, aiMessage]);
+          setMessages((prev) => {
+            const next = [...prev, aiMessage];
+            messagesRef.current = next;
+            return next;
+          });
 
           await speakAiText(aiText);
         } catch (error) {
@@ -1164,10 +1455,13 @@ ${transcript}`;
     setIsLiveMode(true);
     setLiveStatus("listening");
     setShowScores(false); // Reset scores when starting new conversation
+    liveStartedAtMsRef.current = Date.now();
     void startLiveRecognition();
   };
 
   const handleEndLive = () => {
+    const started = liveStartedAtMsRef.current;
+    liveStartedAtMsRef.current = null;
     isLiveStoppedRef.current = true;
     if (liveFinalDebounceRef.current) {
       window.clearTimeout(liveFinalDebounceRef.current);
@@ -1185,19 +1479,60 @@ ${transcript}`;
     setIsLiveMode(false);
     setLiveStatus("idle");
     setShowScores(true); // Show scores when conversation ends
+
+    try {
+      if (typeof started === "number" && Number.isFinite(started)) {
+        const mins = Math.round((Date.now() - started) / 60000);
+        if (mins > 0) {
+          void dashboardAPI.addLiveMinutes(mins);
+        }
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const handleSaveSettings = () => {
+    const nextAccent = normalizeAccent(draftAccent);
+
     setVoiceSpeed(draftVoiceSpeed);
-    setAccent(draftAccent);
+    setAccent(nextAccent);
+    setDraftAccent(nextAccent);
     setMicSensitivity(draftMicSensitivity);
     setNoiseReduction(draftNoiseReduction);
+
+    // If live mode is active, restart recognition so the new accent is applied immediately
+    if (!isLiveStoppedRef.current && isLiveMode) {
+      try {
+        stopLiveRecognition();
+      } catch {
+        // ignore
+      }
+      try {
+        const rec = speechRecognitionRef.current;
+        if (rec) {
+          rec.lang = nextAccent === "UK" ? "en-GB" : "en-US";
+        }
+      } catch {
+        // ignore
+      }
+      window.setTimeout(() => {
+        if (!isLiveStoppedRef.current) {
+          try {
+            void startLiveRecognition();
+          } catch {
+            // ignore
+          }
+        }
+      }, 80);
+    }
+
     try {
       window.localStorage.setItem(
         "conversationSettings",
         JSON.stringify({
           voiceSpeed: draftVoiceSpeed,
-          accent: draftAccent,
+          accent: nextAccent,
           micSensitivity: draftMicSensitivity,
           noiseReduction: draftNoiseReduction,
         })
@@ -1279,14 +1614,22 @@ ${transcript}`;
               <p className="text-xs text-gray-500 dark:text-gray-400">
                 {isLiveMode
                   ? content.liveConversation
-                  : conversationMode === "free"
-                  ? content.freeConversation
-                  : content.guidedScenario}
+                  : conversationMode === "guided"
+                  ? content.guidedScenario
+                  : ""}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
+            {isLiveMode && (
+              <button
+                onClick={handleEndLive}
+                className="px-3 py-1.5 text-sm bg-red-500 hover:bg-red-600 text-white rounded-lg transition-all"
+              >
+                {content.endLive}
+              </button>
+            )}
             <button
               onClick={() => setShowAnalysis(!showAnalysis)}
               className="px-3 py-1.5 text-sm bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-700 transition-all"
@@ -1304,138 +1647,70 @@ ${transcript}`;
 
         {/* Messages Area */}
         <div className="flex-1 overflow-y-auto scrollbar-hide">
-          {isLiveMode ? (
-            /* Live Mode Full Screen */
-            <div className="h-full flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-800">
-              <div className="text-center">
-                {/* Voice Orb */}
-                <div className="relative inline-block">
-                  <div
-                    className="absolute inset-0 bg-[#4A6CF7] rounded-full opacity-20 blur-3xl"
-                    style={{
-                      transform: `scale(${orbScale * 2.8})`,
-                      transition: "transform 0.3s ease-out",
-                    }}
-                  />
-                  <div
-                    className="absolute inset-0 bg-[#4A6CF7] rounded-full opacity-30 blur-2xl"
-                    style={{
-                      transform: `scale(${orbScale * 2.2})`,
-                      transition: "transform 0.2s ease-out",
-                    }}
-                  />
-                  <div
-                    className={`relative w-48 h-48 rounded-full flex items-center justify-center shadow-2xl ${
-                      liveStatus === "listening"
-                        ? "bg-gradient-to-br from-green-500 to-emerald-600"
-                        : "bg-gradient-to-br from-[#4A6CF7] to-purple-600"
-                    }`}
-                    style={{
-                      transform: `scale(${orbScale})`,
-                      transition:
-                        "transform 0.1s ease-out, background 0.5s ease",
-                    }}
-                  >
-                    <Mic className="w-16 h-16 text-white" />
-                  </div>
-                </div>
-
-                <div className="mt-12 space-y-4">
-                  <h3
-                    className="text-gray-900 dark:text-white text-2xl"
-                    style={{ fontFamily: "Inter, sans-serif", fontWeight: 600 }}
-                  >
-                    {liveStatus === "listening"
-                      ? content.listening
-                      : content.aiSpeaking}
-                  </h3>
-
-                  <div className="flex items-center justify-center gap-2">
-                    <div className="w-2 h-2 bg-[#4A6CF7] rounded-full animate-pulse"></div>
-                    <div
-                      className="w-2 h-2 bg-[#4A6CF7] rounded-full animate-pulse"
-                      style={{ animationDelay: "0.2s" }}
-                    ></div>
-                    <div
-                      className="w-2 h-2 bg-[#4A6CF7] rounded-full animate-pulse"
-                      style={{ animationDelay: "0.4s" }}
-                    ></div>
-                  </div>
-
-                  {/* Show scores only after conversation ends */}
-                  {showScores && (
-                    <div className="grid grid-cols-3 gap-4 mt-8 max-w-2xl mx-auto animate-in fade-in duration-500">
-                      <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-lg border border-gray-200 dark:border-gray-700">
-                        <div className="text-green-600 dark:text-green-400 text-2xl font-bold">
-                          {pronunciationScore}%
-                        </div>
-                        <div className="text-gray-600 dark:text-gray-400 text-xs mt-1">
-                          {content.pronunciation}
-                        </div>
-                      </div>
-                      <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-lg border border-gray-200 dark:border-gray-700">
-                        <div className="text-blue-600 dark:text-blue-400 text-2xl font-bold">
-                          {fluencyScore}%
-                        </div>
-                        <div className="text-gray-600 dark:text-gray-400 text-xs mt-1">
-                          {content.fluency}
-                        </div>
-                      </div>
-                      <div className="bg-white dark:bg-gray-800 rounded-xl p-4 shadow-lg border border-gray-200 dark:border-gray-700">
-                        <div className="text-purple-600 dark:text-purple-400 text-2xl font-bold">
-                          {grammarScore}%
-                        </div>
-                        <div className="text-gray-600 dark:text-gray-400 text-xs mt-1">
-                          {content.grammar}
-                        </div>
-                      </div>
+          <div className="max-w-3xl mx-auto px-6 py-6 space-y-6">
+            {isLiveMode && (
+              <div className="sticky top-0 z-10">
+                <div className="mb-4 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white/95 dark:bg-gray-900/80 backdrop-blur px-4 py-3 shadow-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-2 text-xs font-semibold text-gray-700 dark:text-gray-200">
+                        <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
+                        {language === "en" ? "Live" : "Canlı"}
+                      </span>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {liveStatus === "listening" ? content.listening : content.aiSpeaking}
+                      </span>
                     </div>
-                  )}
-
-                  {!showScores && (
                     <button
                       onClick={handleEndLive}
-                      className="mt-8 px-8 py-3 bg-red-500 hover:bg-red-600 text-white rounded-full transition-all shadow-lg"
-                      style={{
-                        fontFamily: "Inter, sans-serif",
-                        fontWeight: 600,
-                        fontSize: "16px",
-                      }}
+                      className="px-3 py-1.5 text-xs bg-red-500 hover:bg-red-600 text-white rounded-lg transition-all"
                     >
                       {content.endLive}
                     </button>
+                  </div>
+
+                  {liveStatus === "listening" && (transcription || "").trim() && (
+                    <div className="mt-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-3 py-2 text-sm text-gray-800 dark:text-gray-200">
+                      {(transcription || "").trim()}
+                    </div>
                   )}
                 </div>
               </div>
-            </div>
-          ) : (
-            <div className="max-w-3xl mx-auto px-6 py-8 space-y-6">
-              {messages.map((message) => (
-                <div
-                  key={message.id}
-                  className={`flex ${
-                    message.type === "user" ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  <div className={`flex items-start gap-3 max-w-[80%]`}>
-                    {message.type === "ai" && (
-                      <div className="w-8 h-8 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full flex-shrink-0"></div>
-                    )}
-                    <div
-                      className={`rounded-2xl px-4 py-3 ${
-                        message.type === "user"
-                          ? "bg-[#4A6CF7] text-white"
-                          : "bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-white"
-                      }`}
-                      style={{
-                        fontFamily: "Inter, sans-serif",
-                        fontSize: "15px",
-                        lineHeight: "1.6",
-                      }}
-                    >
-                      {message.text}
-                    </div>
-                    {message.type === "user" && (
+            )}
+
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={`flex ${
+                  message.type === "user" ? "justify-end" : "justify-start"
+                }`}
+              >
+                <div className={`flex items-start gap-3 max-w-[80%]`}>
+                  {message.type === "ai" && (
+                    <div className="w-8 h-8 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full flex-shrink-0"></div>
+                  )}
+                  <div
+                    className={`rounded-2xl px-4 py-3 ${
+                      message.type === "user"
+                        ? "bg-[#4A6CF7] text-white"
+                        : "bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-white"
+                    }`}
+                    style={{
+                      fontFamily: "Inter, sans-serif",
+                      fontSize: "15px",
+                      lineHeight: "1.6",
+                    }}
+                  >
+                    {message.text}
+                  </div>
+                  {message.type === "user" && (
+                    user?.avatarUrl ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt={user.name || "User"}
+                        className="w-8 h-8 rounded-full object-cover flex-shrink-0"
+                      />
+                    ) : (
                       <div
                         className="w-8 h-8 bg-gray-300 dark:bg-gray-700 rounded-full flex-shrink-0 flex items-center justify-center text-white"
                         style={{
@@ -1443,12 +1718,13 @@ ${transcript}`;
                           fontWeight: 600,
                         }}
                       >
-                        U
+                        {getInitials(user?.name)}
                       </div>
-                    )}
-                  </div>
+                    )
+                  )}
                 </div>
-              ))}
+              </div>
+            ))}
 
               {/* Voice Orb - Center when recording */}
               {isRecording && (
@@ -1523,9 +1799,8 @@ ${transcript}`;
                 </div>
               )}
 
-              <div ref={messagesEndRef} />
-            </div>
-          )}
+            <div ref={messagesEndRef} />
+          </div>
         </div>
 
         {/* Input Area - ChatGPT Style */}
@@ -1633,10 +1908,29 @@ ${transcript}`;
               </button>
             </div>
 
+            {/* Refresh Button */}
+            <button
+              onClick={() => void requestConversationAnalysis({ force: true })}
+              disabled={isAnalysisLoading}
+              className="w-full mb-4 py-2 px-3 bg-[#4A6CF7] hover:bg-[#3A5CE7] disabled:bg-gray-400 text-white rounded-lg text-sm font-medium transition-all flex items-center justify-center gap-2"
+            >
+              {isAnalysisLoading ? (
+                <>
+                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  {language === "en" ? "Analyzing..." : "Analiz ediliyor..."}
+                </>
+              ) : (
+                <>
+                  <Zap className="w-4 h-4" />
+                  {language === "en" ? "Refresh Analysis" : "Analizi Yenile"}
+                </>
+              )}
+            </button>
+
             {/* Scores */}
             <div className="space-y-4">
               {isAnalysisLoading && (
-                <div className="text-xs text-gray-500 dark:text-gray-400">
+                <div className="text-xs text-gray-500 dark:text-gray-400 text-center">
                   {content.generatingAnalysis}
                 </div>
               )}
@@ -1696,14 +1990,14 @@ ${transcript}`;
                   <span className="text-sm text-gray-700 dark:text-gray-300">
                     {content.vocabulary}
                   </span>
-                  <span className="text-orange-600 dark:text-orange-400 font-bold">
+                  <span className="font-bold" style={{ color: "#F59E0B" }}>
                     {vocabularyScore}%
                   </span>
                 </div>
                 <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
                   <div
-                    className="bg-orange-500 h-2 rounded-full"
-                    style={{ width: `${vocabularyScore}%` }}
+                    className="h-2 rounded-full"
+                    style={{ backgroundColor: "#F59E0B", width: `${vocabularyScore}%` }}
                   />
                 </div>
               </div>
@@ -1714,7 +2008,7 @@ ${transcript}`;
               <h4 className="text-blue-900 dark:text-blue-300 mb-2 text-sm font-semibold">
                 {content.feedback}
               </h4>
-              <p className="text-blue-800 dark:text-blue-200 text-sm">
+              <p className="text-blue-800 dark:text-blue-200 text-sm" style={{ whiteSpace: "pre-line" }}>
                 {feedback || "Keep practicing! Your English is improving."}
               </p>
               <button
@@ -1729,7 +2023,9 @@ ${transcript}`;
                       : "text-white"
                   }`}
                 />
-                {content.listenFeedback}
+                {isFeedbackSpeaking
+                  ? (language === "en" ? "Stop" : "Durdur")
+                  : content.listenFeedback}
               </button>
             </div>
           </div>
@@ -1895,12 +2191,11 @@ ${transcript}`;
               </label>
               <select
                 value={draftAccent}
-                onChange={(e) => setDraftAccent(e.target.value)}
+                onChange={(e: any) => setDraftAccent(normalizeAccent(e.target.value))}
                 className="w-full px-3 py-2 bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white rounded-lg border border-gray-200 dark:border-gray-600"
               >
-                <option value="US">US English</option>
-                <option value="UK">UK English</option>
-                <option value="AU">Australian English</option>
+                <option value="US">USA</option>
+                <option value="UK">UK</option>
               </select>
             </div>
 
@@ -1947,6 +2242,82 @@ ${transcript}`;
               style={{ fontFamily: "Inter, sans-serif", fontWeight: 600 }}
             >
               {language === "en" ? "Save" : "Kaydet"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Feedback Speaking Modal */}
+      {showFeedbackModal && (
+        <div
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50"
+          onClick={() => {
+            window.speechSynthesis?.cancel?.();
+            setShowFeedbackModal(false);
+            setIsFeedbackSpeaking(false);
+          }}
+        >
+          <div
+            className="bg-white dark:bg-gray-800 rounded-3xl shadow-2xl p-8 max-w-md w-full mx-4 text-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Headphone Icon with Animation */}
+            <div className="relative inline-block mb-6">
+              <div
+                className={`absolute inset-0 bg-[#4A6CF7] rounded-full blur-2xl opacity-30 ${
+                  isFeedbackSpeaking ? "animate-pulse" : ""
+                }`}
+                style={{ transform: "scale(1.5)" }}
+              />
+              <div
+                className={`relative w-24 h-24 bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-full flex items-center justify-center shadow-xl ${
+                  isFeedbackSpeaking ? "animate-pulse" : ""
+                }`}
+              >
+                <Headphones className="w-12 h-12 text-white" />
+              </div>
+            </div>
+
+            <h3
+              className="text-xl text-gray-900 dark:text-white mb-2"
+              style={{ fontFamily: "Inter, sans-serif", fontWeight: 600 }}
+            >
+              {language === "en" ? "Listening to Feedback" : "Geri Bildirim Dinleniyor"}
+            </h3>
+
+            <p className="text-gray-600 dark:text-gray-400 text-sm mb-6">
+              {isFeedbackSpeaking
+                ? (language === "en" ? "AI is speaking your feedback..." : "AI geri bildiriminizi okuyor...")
+                : (language === "en" ? "Feedback complete!" : "Geri bildirim tamamlandı!")}
+            </p>
+
+            {/* Sound Wave Animation */}
+            {isFeedbackSpeaking && (
+              <div className="flex items-center justify-center gap-1 mb-6">
+                {[...Array(5)].map((_, i) => (
+                  <div
+                    key={i}
+                    className="w-1 bg-[#4A6CF7] rounded-full animate-pulse"
+                    style={{
+                      height: `${20 + Math.random() * 20}px`,
+                      animationDelay: `${i * 0.1}s`,
+                      animationDuration: "0.5s",
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            <button
+              onClick={() => {
+                window.speechSynthesis?.cancel?.();
+                setShowFeedbackModal(false);
+                setIsFeedbackSpeaking(false);
+              }}
+              className="px-6 py-2.5 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 rounded-xl transition-all"
+              style={{ fontFamily: "Inter, sans-serif", fontWeight: 500 }}
+            >
+              {language === "en" ? "Close" : "Kapat"}
             </button>
           </div>
         </div>

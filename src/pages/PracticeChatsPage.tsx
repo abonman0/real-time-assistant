@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { MessageSquare, Search, Clock } from "lucide-react";
+import { MessageSquare, Search, Clock, Trash2 } from "lucide-react";
 import { conversationAPI, ConversationListItem } from "../services/api";
 import { ConversationScreen } from "../components/ConversationScreen";
 
@@ -17,6 +17,8 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
     mode: "daily" | "interview" | "academic";
   } | null>(null);
 
+  const isGuest = useMemo(() => localStorage.getItem("isGuest") === "true", []);
+
   const t = {
     en: {
       title: "Practice Chats",
@@ -26,6 +28,8 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
       emptyDesc: "Start a chat session from the Home page to see it here.",
       failed: "Failed to load chats",
       tryAgain: "Try again",
+      guestTitle: "Guest Access",
+      guestDesc: "Chat history is not available for guest users. Please log in to save and view your conversations.",
     },
     tr: {
       title: "Pratik Sohbetler",
@@ -35,10 +39,28 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
       emptyDesc: "Ana Sayfa'dan sohbet oturumu başlatınca burada görünecek.",
       failed: "Sohbetler yüklenemedi",
       tryAgain: "Tekrar dene",
+      guestTitle: "Misafir Erişimi",
+      guestDesc: "Misafir kullanıcılar için sohbet geçmişi görüntülenemez. Sohbetlerinizi kaydetmek ve görüntülemek için lütfen giriş yapın.",
     },
   };
 
   const content = t[language];
+
+  const getPurposeLabelEn = useCallback((mode?: ConversationListItem["mode"]) => {
+    if (mode === "daily") return "Daily Conversation";
+    if (mode === "interview") return "Job Interview";
+    if (mode === "academic") return "Academic English";
+    return "Practice Chat";
+  }, []);
+
+  const getChatListTitle = useCallback(
+    (chat: ConversationListItem) => {
+      const purpose = getPurposeLabelEn(chat.mode);
+      const level = typeof chat.level === "string" ? chat.level.trim() : "";
+      return level ? `${purpose} (${level})` : purpose;
+    },
+    [getPurposeLabelEn]
+  );
 
   const loadChats = useCallback(async () => {
     setIsLoading(true);
@@ -57,6 +79,25 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
     }
   }, [content.failed]);
 
+  const deleteChat = useCallback(
+    async (id: string) => {
+      const ok = window.confirm(
+        language === "en"
+          ? "Delete this chat session?"
+          : "Bu sohbet oturumunu silmek istiyor musun?"
+      );
+      if (!ok) return;
+
+      const res = await conversationAPI.deleteConversation(id);
+      if (!res.success) {
+        window.alert(res.error || (language === "en" ? "Delete failed" : "Silme başarısız"));
+        return;
+      }
+      await loadChats();
+    },
+    [language, loadChats]
+  );
+
   useEffect(() => {
     loadChats();
   }, [loadChats]);
@@ -64,11 +105,11 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return chats;
-    return chats.filter((c) => {
-      const hay = `${c.title ?? ""} ${c.preview ?? ""}`.toLowerCase();
+    return chats.filter((c: ConversationListItem) => {
+      const hay = `${getChatListTitle(c)} ${c.preview ?? ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [chats, query]);
+  }, [chats, query, getChatListTitle]);
 
   useEffect(() => {
     if (!activeChat) return;
@@ -78,6 +119,31 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
       document.body.style.overflow = prev;
     };
   }, [activeChat]);
+
+  if (isGuest) {
+    return (
+      <div className="max-w-5xl mx-auto">
+        <div className="flex items-start justify-between gap-4 mb-6">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-white">
+              {content.title}
+            </h1>
+          </div>
+        </div>
+        <div className="text-center py-20">
+          <div className="w-16 h-16 bg-blue-100 dark:bg-blue-900/20 rounded-2xl flex items-center justify-center mx-auto mb-4">
+            <MessageSquare className="w-7 h-7 text-blue-600 dark:text-blue-400" />
+          </div>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-white">
+            {content.guestTitle}
+          </h2>
+          <p className="text-gray-600 dark:text-gray-400 mt-2 max-w-md mx-auto">
+            {content.guestDesc}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (activeChat) {
     return (
@@ -114,7 +180,9 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              setQuery(e.target.value)
+            }
             placeholder={content.searchPlaceholder}
             className="w-full pl-10 pr-4 py-3 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl outline-none focus:ring-2 focus:ring-[#4A6CF7]"
           />
@@ -152,29 +220,50 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {filtered.map((chat) => {
+          {filtered.map((chat: ConversationListItem) => {
             const when = chat.date ? new Date(chat.date) : null;
             const dateText = when ? when.toLocaleString() : "";
             const mode = (chat.mode as any) || "daily";
+            const title = getChatListTitle(chat);
 
             return (
-              <button
+              <div
                 key={chat.id}
-                onClick={() => setActiveChat({ id: chat.id, mode })}
                 className="text-left bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl p-5 hover:shadow-lg transition-all"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-gray-900 dark:text-white font-semibold">
-                      {chat.title}
-                    </div>
-                    {chat.preview && (
-                      <div className="text-gray-600 dark:text-gray-400 text-sm mt-1 line-clamp-2">
-                        {chat.preview}
+                  <button
+                    type="button"
+                    onClick={() => setActiveChat({ id: chat.id, mode })}
+                    className="flex-1 min-w-0 text-left"
+                  >
+                    <div>
+                      <div className="text-gray-900 dark:text-white font-semibold">
+                        {title}
                       </div>
-                    )}
+                      {chat.preview && (
+                        <div className="text-gray-600 dark:text-gray-400 text-sm mt-1 line-clamp-2">
+                          {chat.preview}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        deleteChat(chat.id);
+                      }}
+                      className="p-2 rounded-md hover:bg-red-50 dark:hover:bg-red-900/20"
+                      aria-label={language === "en" ? "Delete" : "Sil"}
+                    >
+                      <Trash2 className="w-4 h-4 text-red-600" />
+                    </button>
+                    <MessageSquare className="w-5 h-5 text-[#4A6CF7] flex-shrink-0" />
                   </div>
-                  <MessageSquare className="w-5 h-5 text-[#4A6CF7] flex-shrink-0" />
                 </div>
 
                 {dateText && (
@@ -183,7 +272,7 @@ export function PracticeChatsPage({ language }: PracticeChatsPageProps) {
                     {dateText}
                   </div>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>

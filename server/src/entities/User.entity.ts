@@ -38,6 +38,12 @@ export class User {
     @Column({ nullable: true })
     emailVerificationCodeExpires!: Date;
 
+    @Column({ nullable: true })
+    passwordResetToken!: string;
+
+    @Column({ nullable: true })
+    passwordResetTokenExpires!: Date;
+
     @Column({ default: "en" })
     preferredLanguage!: string;
 
@@ -69,12 +75,15 @@ export class User {
     @Column({ nullable: true, type: "text" })
     bio!: string;
 
-    @Column({ nullable: true })
+    @Column({ nullable: true, type: "longtext" })
     avatarUrl!: string; // Profile photo URL
     // -----------------------------------------------------
 
     @Column({ default: true })
     isActive!: boolean;
+
+    @Column({ default: false })
+    isGuest!: boolean;
 
     @OneToMany(() => Conversation, conversation => conversation.user)
     conversations!: Conversation[];

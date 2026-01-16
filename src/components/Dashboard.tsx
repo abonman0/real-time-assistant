@@ -13,7 +13,7 @@ import { dashboardAPI } from "../services/api";
 
 interface DashboardProps {
   language: "en" | "tr";
-  onStartSession?: (mode: "daily" | "interview" | "academic", level: string) => void;
+  onStartSession?: (mode: "daily" | "interview" | "academic", level: string, accent: "US" | "UK") => void;
   onResumeSession?: (sessionId: string, mode: "daily" | "interview" | "academic") => void;
 }
 
@@ -22,6 +22,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
   const [userName, setUserName] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("B1");
   const [selectedPurpose, setSelectedPurpose] = useState("daily");
+  const [selectedAccent, setSelectedAccent] = useState<"US" | "UK">("US");
   
   // Streak Bilgileri
   const [streakData, setStreakData] = useState({
@@ -33,6 +34,8 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
   const [sessionsCompleted, setSessionsCompleted] = useState(0);
   const [practiceTime, setPracticeTime] = useState(0);
   const [averageScore, setAverageScore] = useState(0);
+  const [todayLiveMinutes, setTodayLiveMinutes] = useState(0);
+  const [liveStreak, setLiveStreak] = useState(0);
   
   // Son Oturum Puanları
   const [lastSessionScores, setLastSessionScores] = useState({
@@ -68,6 +71,8 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
           setSessionsCompleted(data.sessionsCompleted || 0);
           setPracticeTime(data.practiceTime || 0);
           setAverageScore(data.averageScore || 0);
+          setTodayLiveMinutes((data as any).todayLiveMinutes || 0);
+          setLiveStreak((data as any).liveStreak || 0);
 
           // 4. Son Oturum Puanları (Sadece gerçek veri varsa göster)
           if (data.lastSessionScores) {
@@ -103,7 +108,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
       fluency: "Fluency",
       accuracy: "Accuracy",
       viewDetails: "View Details",
-      nextGoal: "Next Goal",
+      nextGoal: "Today's Live Minutes",
       sessionsToGo: "sessions to go",
       practiceModes: "Practice Modes",
       dailyConversation: "Daily Conversation",
@@ -117,6 +122,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
       levelAndPurpose: "Level & Learning Purpose",
       selectLevel: "Select Your Level",
       selectPurpose: "Select Purpose",
+      selectAccent: "Select Accent",
       daily: "Daily Conversation",
       academic: "Academic English",
       interview: "Job Interview",
@@ -133,7 +139,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
       fluency: "Akıcılık",
       accuracy: "Doğruluk",
       viewDetails: "Detayları Gör",
-      nextGoal: "Sonraki Hedef",
+      nextGoal: "Bugünkü Canlı Konuşma",
       sessionsToGo: "oturum kaldı",
       practiceModes: "Pratik Modları",
       dailyConversation: "Günlük Konuşma",
@@ -147,6 +153,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
       levelAndPurpose: "Seviye & Öğrenme Amacı",
       selectLevel: "Seviyenizi Seçin",
       selectPurpose: "Amaç Seçin",
+      selectAccent: "Aksan Seçin",
       daily: "Günlük Konuşma",
       academic: "Akademik İngilizce",
       interview: "İş Görüşmesi",
@@ -214,28 +221,38 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
     },
   ];
 
-  const handleStartVoice = (mode: string) => {
+  const handleStartVoice = (_mode: string) => {
     // FR4: Start voice session
-    console.log("Starting voice session:", mode, "Level:", selectedLevel);
-    const modeType =
-      mode === content.dailyConversation
-        ? "daily"
-        : mode === content.jobInterview
+    console.log(
+      "Starting voice session:",
+      selectedPurpose,
+      "Level:",
+      selectedLevel
+    );
+    const modeType: "daily" | "interview" | "academic" =
+      selectedPurpose === "interview"
         ? "interview"
-        : "academic";
-    onStartSession?.(modeType, selectedLevel);
+        : selectedPurpose === "academic"
+        ? "academic"
+        : "daily";
+    onStartSession?.(modeType, selectedLevel, selectedAccent);
   };
 
-  const handleStartChat = (mode: string) => {
+  const handleStartChat = (_mode: string) => {
     // FR20: Start chat session
-    console.log("Starting chat session:", mode, "Level:", selectedLevel);
-    const modeType =
-      mode === content.dailyConversation
-        ? "daily"
-        : mode === content.jobInterview
+    console.log(
+      "Starting chat session:",
+      selectedPurpose,
+      "Level:",
+      selectedLevel
+    );
+    const modeType: "daily" | "interview" | "academic" =
+      selectedPurpose === "interview"
         ? "interview"
-        : "academic";
-    onStartSession?.(modeType, selectedLevel);
+        : selectedPurpose === "academic"
+        ? "academic"
+        : "daily";
+    onStartSession?.(modeType, selectedLevel, selectedAccent);
   };
 
   return (
@@ -250,167 +267,42 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
         </p>
       </div>
       {/* Stats Cards - FR7 */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Today's Streak */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <h3
-              className="text-gray-700 dark:text-gray-300"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 600,
-                fontSize: "14px",
-              }}
-            >
-              {content.todayStreak}
-            </h3>
-            <div className="p-2 bg-orange-100 dark:bg-orange-900/30 rounded-lg">
-              <Flame className="w-5 h-5 text-orange-600 dark:text-orange-400" />
-            </div>
-          </div>
-          <div className="flex items-end gap-2">
-            <span
-              className="text-gray-900 dark:text-white"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 700,
-                fontSize: "36px",
-              }}
-            >
-              {isLoading ? "..." : streakData.currentStreak}
-            </span>
-            <span
-              className="text-gray-500 dark:text-gray-400 mb-2"
-              style={{ fontFamily: "Inter, sans-serif", fontSize: "16px" }}
-            >
-              {content.days}
-            </span>
-          </div>
-          <p
-            className={`text-sm mt-2 ${streakData.currentStreak > 0 ? 'text-green-600 dark:text-green-400' : 'text-gray-400'}`}
-            style={{ fontFamily: "Inter, sans-serif", fontWeight: 500 }}
-          >
-            {streakData.currentStreak > 0 
-              ? content.keepGoing 
-              : (language === "en" ? "Start practicing today!" : "Bugün pratik yapmaya başla!")}
-          </p>
-        </div>
-
-        {/* Last Session Score */}
-        <div className="bg-white dark:bg-gray-800 rounded-2xl p-6 border border-gray-200 dark:border-gray-700 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <h3
-              className="text-gray-700 dark:text-gray-300"
-              style={{
-                fontFamily: "Inter, sans-serif",
-                fontWeight: 600,
-                fontSize: "14px",
-              }}
-            >
-              {content.lastSession}
-            </h3>
-            <div className="p-2 bg-blue-100 dark:bg-blue-900/30 rounded-lg">
-              <TrendingUp className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            </div>
-          </div>
-          <div className="space-y-3">
-            {isLoading ? (
-              <div className="text-center text-gray-400 py-4">...</div>
-            ) : lastSessionScores.pronunciation === 0 && lastSessionScores.fluency === 0 ? (
-              <div className="text-center text-gray-400 py-4 text-sm">
-                {language === "en" ? "No session data yet" : "Henüz oturum verisi yok"}
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-600 dark:text-gray-400 text-sm">
-                    {content.pronunciation}
-                  </span>
-                  <span className="text-green-600 dark:text-green-400 font-semibold">
-                    {lastSessionScores.pronunciation}%
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-600 dark:text-gray-400 text-sm">
-                    {content.fluency}
-                  </span>
-                  <span className="text-blue-600 dark:text-blue-400 font-semibold">
-                    {lastSessionScores.fluency}%
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-gray-600 dark:text-gray-400 text-sm">
-                    {content.accuracy}
-                  </span>
-                  <span className="text-purple-600 dark:text-purple-400 font-semibold">
-                    {lastSessionScores.accuracy}%
-                  </span>
-                </div>
-              </>
-            )}
-          </div>
-          <button className="w-full mt-4 py-2 text-[#4A6CF7] dark:text-[#6B8EF8] hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded-lg transition-all text-sm font-medium">
-            {content.viewDetails}
-          </button>
-        </div>
-
+      <div className="flex justify-start">
         {/* Next Goal - DİNAMİK VERSİYON */}
-        <div className="bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-2xl p-6 text-white shadow-lg">
+        <div className="bg-gradient-to-br from-[#4A6CF7] to-purple-600 rounded-2xl p-4 text-white shadow-lg w-full md:w-64">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-semibold text-sm">
               {content.nextGoal}
             </h3>
-            <Trophy className="w-5 h-5" />
+            <Mic className="w-5 h-5" />
           </div>
           
           {isLoading ? (
             <div className="text-center py-4 opacity-70">...</div>
-          ) : sessionsCompleted === 0 ? (
-            // Hiç oturum yoksa
-            <div className="text-center">
-              <div className="flex items-center justify-center gap-2 mb-3">
-                <Calendar className="w-4 h-4" />
-                <span className="text-sm">
-                  {language === "en" ? "30-Day Challenge" : "30 Günlük Meydan Okuma"}
+          ) : (
+            <div className="space-y-3">
+              <div className="text-3xl font-extrabold" style={{ fontFamily: "Inter, sans-serif" }}>
+                {todayLiveMinutes} {language === "en" ? "min" : "dk"}
+              </div>
+              <div className="flex items-center justify-between text-xs text-white/90">
+                <span className="flex items-center gap-2">
+                  <Flame className="w-4 h-4" />
+                  {language === "en" ? "Live streak" : "Canlı seri"}
+                </span>
+                <span className="font-semibold">
+                  {liveStreak} {language === "en" ? "days" : "gün"}
                 </span>
               </div>
-              <p className="text-white/80 text-sm mb-3">
-                {language === "en" 
-                  ? "Complete your first session to start the challenge!" 
-                  : "Meydan okumayı başlatmak için ilk oturumunu tamamla!"}
-              </p>
               <div className="w-full bg-white/20 rounded-full h-2">
-                <div className="bg-white/40 h-2 rounded-full w-0"></div>
-              </div>
-              <p className="text-xs opacity-70 mt-2">0/30</p>
-            </div>
-          ) : (
-            // Oturum varsa normal gösterim
-            <>
-              <div className="mb-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <Calendar className="w-4 h-4" />
-                  <span className="text-sm">
-                    {language === "en" ? "30-Day Challenge" : "30 Günlük Meydan Okuma"}
-                  </span>
-                </div>
-              </div>
-              {/* İlerleme Çubuğu (Progress Bar) */}
-              <div className="w-full bg-white/20 rounded-full h-2 mb-2">
                 <div
-                  className="bg-white h-2 rounded-full transition-all duration-1000 ease-out"
-                  style={{ 
-                    width: `${Math.min((sessionsCompleted / 30) * 100, 100)}%` 
-                  }}
-                ></div>
+                  className="bg-white h-2 rounded-full transition-all duration-700 ease-out"
+                  style={{ width: `${Math.min((todayLiveMinutes / 60) * 100, 100)}%` }}
+                />
               </div>
-              
-              <p className="text-xs opacity-90">
-                {sessionsCompleted}/30 {language === "en" ? "completed" : "tamamlandı"}
-                {' • '} 
-                {Math.max(30 - sessionsCompleted, 0)} {language === "en" ? "to go" : "kaldı"}
-              </p>
-            </>
+              <div className="text-[11px] text-white/80">
+                {language === "en" ? "Goal: 60 min/day" : "Hedef: 60 dk/gün"}
+              </div>
+            </div>
           )}
         </div>
       </div>
@@ -426,7 +318,7 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
         >
           {content.levelAndPurpose}
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Level Selection */}
           <div>
             <label
@@ -467,13 +359,31 @@ export function Dashboard({ language, onStartSession, onResumeSession }: Dashboa
             </label>
             <select
               value={selectedPurpose}
-              onChange={(e) => handlePurposeChange(e.target.value)}
+              onChange={(e: any) => handlePurposeChange(e.target.value)}
               className="w-full py-2 px-4 bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-[#4A6CF7] focus:border-transparent outline-none"
               style={{ fontFamily: "Inter, sans-serif", fontSize: "14px" }}
             >
               <option value="daily">{content.daily}</option>
               <option value="academic">{content.academic}</option>
               <option value="interview">{content.interview}</option>
+            </select>
+          </div>
+
+          <div>
+            <label
+              className="block text-gray-700 dark:text-gray-300 mb-2 text-sm"
+              style={{ fontFamily: "Inter, sans-serif", fontWeight: 500 }}
+            >
+              {content.selectAccent}
+            </label>
+            <select
+              value={selectedAccent}
+              onChange={(e: any) => setSelectedAccent(e.target.value === "UK" ? "UK" : "US")}
+              className="w-full py-2 px-4 bg-gray-100 dark:bg-gray-700 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-600 rounded-lg focus:ring-2 focus:ring-[#4A6CF7] focus:border-transparent outline-none"
+              style={{ fontFamily: "Inter, sans-serif", fontSize: "14px" }}
+            >
+              <option value="US">USA</option>
+              <option value="UK">UK</option>
             </select>
           </div>
         </div>

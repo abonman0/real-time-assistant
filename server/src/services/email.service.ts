@@ -126,6 +126,76 @@ export async function send2FAEmail(to: string, code: string, userName: string): 
     }
 }
 
+export async function sendPasswordResetEmail(to: string, resetLink: string, userName: string): Promise<boolean> {
+    const mailOptions = {
+        from: `"SpeakAI Security" <${process.env.SMTP_USER || 'noreply@speakai.com'}>`,
+        to: to,
+        subject: 'Reset Your SpeakAI Password',
+        html: `
+            <!DOCTYPE html>
+            <html>
+            <head>
+                <meta charset="utf-8">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0">
+                <title>Password Reset</title>
+            </head>
+            <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7fa;">
+                <table role="presentation" style="width: 100%; border-collapse: collapse;">
+                    <tr>
+                        <td align="center" style="padding: 40px 0;">
+                            <table role="presentation" style="width: 600px; border-collapse: collapse; background-color: #ffffff; border-radius: 16px; box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08);">
+                                <tr>
+                                    <td style="padding: 40px 40px 20px 40px; text-align: center; background: linear-gradient(135deg, #4A6CF7 0%, #7C3AED 100%); border-radius: 16px 16px 0 0;">
+                                        <h1 style="margin: 0; color: #ffffff; font-size: 28px; font-weight: 700;">🔒 SpeakAI</h1>
+                                        <p style="margin: 10px 0 0 0; color: rgba(255,255,255,0.9); font-size: 14px;">Password Reset</p>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="padding: 40px;">
+                                        <h2 style="margin: 0 0 16px 0; color: #1a1a2e; font-size: 22px; font-weight: 600;">Hello, ${userName}!</h2>
+                                        <p style="margin: 0 0 24px 0; color: #4a5568; font-size: 16px; line-height: 1.6;">
+                                            We received a request to reset your password. Click the button below to set a new password.
+                                        </p>
+                                        <div style="text-align: center; margin: 0 0 24px 0;">
+                                            <a href="${resetLink}" style="display: inline-block; background: #4A6CF7; color: #ffffff; padding: 14px 22px; border-radius: 12px; text-decoration: none; font-weight: 700; font-size: 16px;">
+                                                Reset Password
+                                            </a>
+                                        </div>
+                                        <p style="margin: 0 0 24px 0; color: #64748b; font-size: 14px; line-height: 1.6;">
+                                            If the button doesn't work, copy and paste this link into your browser:<br/>
+                                            <a href="${resetLink}" style="color: #4A6CF7; text-decoration: none; word-break: break-all;">${resetLink}</a>
+                                        </p>
+                                        <div style="background-color: #fef3c7; border-left: 4px solid #f59e0b; padding: 15px 20px; border-radius: 0 8px 8px 0;">
+                                            <p style="margin: 0; color: #92400e; font-size: 14px;">
+                                                <strong>⚠️ Security Notice:</strong> If you didn't request this, you can ignore this email.
+                                            </p>
+                                        </div>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td style="padding: 30px 40px; background-color: #f8fafc; border-radius: 0 0 16px 16px; text-align: center;">
+                                        <p style="margin: 0; color: #94a3b8; font-size: 12px;">© 2025 SpeakAI. All rights reserved.</p>
+                                    </td>
+                                </tr>
+                            </table>
+                        </td>
+                    </tr>
+                </table>
+            </body>
+            </html>
+        `
+    };
+
+    try {
+        await transporter.sendMail(mailOptions);
+        console.log(`✅ Password reset email sent to ${to}`);
+        return true;
+    } catch (error: any) {
+        console.error('❌ Failed to send password reset email:', error);
+        return false;
+    }
+}
+
 // Send 2FA enabled notification email
 export async function send2FAEnabledEmail(to: string, userName: string): Promise<boolean> {
     const mailOptions = {

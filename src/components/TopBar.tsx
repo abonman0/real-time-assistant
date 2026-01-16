@@ -314,15 +314,6 @@ export function TopBar({ language, isDarkMode, onToggleLanguage, onToggleDarkMod
           onNavigate={onNavigate}
           onLogout={onLogout}
         />
-
-        {/* Settings Icon - FR19 - Hidden on small mobile */}
-        <button
-          onClick={onOpenSettings}
-          className="hidden sm:block p-2 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-all"
-          aria-label="Settings"
-        >
-          <Settings className="w-5 h-5 text-gray-700 dark:text-gray-300" />
-        </button>
       </div>
     </header>
   );
